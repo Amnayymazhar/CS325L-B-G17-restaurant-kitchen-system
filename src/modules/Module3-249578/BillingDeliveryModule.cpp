@@ -77,3 +77,57 @@ BillingDeliveryModule::BillCalculation BillingDeliveryModule::calculateBill(
     pthread_mutex_unlock(&billsMutex);
     return result;
 }
+void BillingDeliveryModule::releaseBillBlock(int order)
+{
+    pthread_mutex_lock(&billsMutex);
+    const auto allocation = orderBlocks.find(order);
+    if (allocation != orderBlocks.end()) {
+        const int block = allocation.value();
+        if (block >= 0 && block < allocatedBlocks.size())
+            allocatedBlocks[block] = false;
+        orderBlocks.erase(allocation);
+        const auto waste = orderFragmentation.find(order);
+        if (waste != orderFragmentation.end()) {
+            accumulatedFragmentation = std::max(0, accumulatedFragmentation - waste.value());
+            orderFragmentation.erase(waste);
+        }
+    }
+    pthread_mutex_unlock(&billsMutex);
+}
+
+int BillingDeliveryModule::maxRiders() const { return 2; }
+bool BillingDeliveryModule::tryAcquireRider() { return sem_trywait(&availableRiders) == 0; }
+void BillingDeliveryModule::releaseRider() { sem_post(&availableRiders); }
+int BillingDeliveryModule::lastFragmentationBytes() const
+{
+    pthread_mutex_lock(&billsMutex);
+    const int value = lastFragmentation;
+    pthread_mutex_unlock(&billsMutex);
+    return value;
+}
+int BillingDeliveryModule::totalFragmentationBytes() const
+{
+    pthread_mutex_lock(&billsMutex);
+    const int value = accumulatedFragmentation;
+    pthread_mutex_unlock(&billsMutex);
+    return value;
+}
+void BillingDeliveryModule::lockBills() { pthread_mutex_lock(&billsMutex); }
+void BillingDeliveryModule::unlockBills() { pthread_mutex_unlock(&billsMutex); }
+
+void BillingDeliveryModule::startBillingThread(QObject *context)
+{
+    if (billingThreadStarted)
+        return;
+    billingContext = context;
+    stoppingBillingThread = false;
+    billingThreadStarted = pthread_create(&billingThread, nullptr, billingThreadMain, this) == 0;
+}
+
+void BillingDeliveryModule::enqueueBill(int order, const QStringList &dishes, BillCompletion completion)
+{
+    pthread_mutex_lock(&billingQueueMutex);
+    billingTasks.enqueue({order, dishes, std::move(completion)});
+    pthread_mutex_unlock(&billingQueueMutex);
+    sem_post(&billingTasksAvailable);
+}
