@@ -140,3 +140,47 @@ void RestaurantWindow::showToast(const QString &title, const QString &message, b
     connect(close, &QPushButton::clicked, toast, dismiss);
     QTimer::singleShot(2000, toast, dismiss);
 }
+void RestaurantWindow::positionToast()
+{
+    if (!toastContainer)
+        return;
+    toastContainer->move(16, 16);
+}
+
+void RestaurantWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    positionToast();
+}
+
+void RestaurantWindow::showOrders(const OrderList &orders)
+{
+    ordersPanel->updateOrders(orders);
+    int active = 0;
+    for (const auto &order : orders)
+        active += order.status != "Delivered" && order.status != "Terminal error" && order.status != "Kitchen error";
+    activeCard->setValue(QString::number(active));
+}
+
+void RestaurantWindow::showKitchen(const DishList &dishes)
+{
+    kitchenPanel->updateKitchen(dishes);
+    QSet<qint64> activeChefPids;
+    for (const auto &dish : dishes) {
+        if (dish.processId > 0 &&
+            (dish.status == "Cooking" || dish.status == "Starting chef")) {
+            activeChefPids.insert(dish.processId);
+        }
+    }
+    chefCard->setValue(QString("%1 / 2").arg(activeChefPids.size()));
+}
+
+void RestaurantWindow::showBills(const BillList &bills, double sales)
+{
+    deliveryPanel->updateBills(bills);
+    int riders = 0;
+    for (const auto &bill : bills)
+        if (bill.status == "Rider assigned" || bill.status == "Out for delivery") ++riders;
+    riderCard->setValue(QString("%1 / 2").arg(riders));
+    salesCard->setValue(QString("$%1").arg(sales,0,'f',2));
+}

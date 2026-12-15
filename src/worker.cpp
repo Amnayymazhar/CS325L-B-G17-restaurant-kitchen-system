@@ -43,3 +43,37 @@ void reportProgress(const std::string &prefix, int durationMs, const std::string
     if (!interrupted && timerExpired && !doneMessage.empty())
         std::cout << doneMessage << '\n' << std::flush;
 }
+void handleInterrupt(int) { interrupted = 1; }
+
+void handleAlarm(int) { timerExpired = 1; }
+
+void installWorkerSignals()
+{
+    std::signal(SIGINT, handleInterrupt);
+    std::signal(SIGALRM, handleAlarm);
+}
+}
+
+int main(int argc, char **argv)
+{
+    installWorkerSignals();
+    sigset_t reliableDeliverySignals;
+    sigemptyset(&reliableDeliverySignals);
+    sigaddset(&reliableDeliverySignals, SIGRTMIN);
+    sigprocmask(SIG_UNBLOCK, &reliableDeliverySignals, nullptr);
+
+    if (argc < 2) {
+        std::cerr << "Usage: restaurant_worker role [arguments...]\n";
+        return 2;
+    }
+
+    const std::string role = argv[1];
+    if (role == "terminal") {
+        std::string command;
+        while (!interrupted && std::getline(std::cin, command)) {
+            if (command == "QUIT")
+                break;
+            std::cout << "ORDER|" << command << '\n' << std::flush;
+        }
+        return 0;
+    }
