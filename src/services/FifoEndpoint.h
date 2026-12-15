@@ -298,3 +298,65 @@ private:
             ::close(descriptor);
         return nullptr;
     }
+
+        static void *writerMain(void *context)
+    {
+        auto *endpoint = static_cast<FifoEndpoint *>(context);
+        const auto retryDelay = std::chrono::milliseconds(250);
+        for (;;) {
+            Outbound message;
+            QList<QByteArray> failures;
+            pthread_mutex_lock(&endpoint->queueMutex);
+            for (;;) {
+                if (endpoint->stoppingWriter) {
+                    for (auto it = endpoint->pendingMessages.cbegin();
+                         it != endpoint->pendingMessages.cend(); ++it)
+                        failures.append(it->payload);
+                    endpoint->pendingMessages.clear();
+                    endpoint->outbound.clear();
+                    pthread_mutex_unlock(&endpoint->queueMutex);
+                    for (const QByteArray &payload : failures)
+                        endpoint->reportError(payload, "FIFO delivery stopped before acknowledgement.");
+                    return nullptr;
+                }
+                if (!endpoint->outbound.isEmpty()) {
+                    message = endpoint->outbound.dequeue();
+                    break;
+                }
+
+                const auto now = std::chrono::steady_clock::now();
+                auto due = endpoint->pendingMessages.end();
+                for (auto it = endpoint->pendingMessages.begin();
+                     it != endpoint->pendingMessages.end(); ++it) {
+                    if (it->nextAttempt <= now) {
+                        due = it;
+                        break;
+                    }
+                }
+                if (due != endpoint->pendingMessages.end()) {
+                    message = {due->frame, due.key(), true};
+                    break;
+                }
+                timespec deadline {};
+                clock_gettime(CLOCK_REALTIME, &deadline);
+                deadline.tv_nsec += 250000000;
+                if (deadline.tv_nsec >= 1000000000) {
+                    ++deadline.tv_sec;
+                    deadline.tv_nsec -= 1000000000;
+                }
+                pthread_cond_timedwait(&endpoint->queueChanged, &endpoint->queueMutex, &deadline);
+            }
+            if (message.tracked && endpoint->pendingMessages.contains(message.id))
+                endpoint->pendingMessages[message.id].nextAttempt =
+                    std::chrono::steady_clock::now() + retryDelay;
+            pthread_mutex_unlock(&endpoint->queueMutex);
+
+            if (!endpoint->sendFrame(message.frame) && !message.tracked) {
+                pthread_mutex_lock(&endpoint->queueMutex);
+                endpoint->outbound.enqueue(message);
+                pthread_cond_signal(&endpoint->queueChanged);
+                pthread_mutex_unlock(&endpoint->queueMutex);
+            }
+        }
+    }
+};
