@@ -79,3 +79,64 @@ RestaurantWindow::RestaurantWindow(QWidget *parent) : QMainWindow(parent)
     toastStackLayout->setSpacing(8);
     toastContainer->hide();
 }
+
+
+void RestaurantWindow::showToast(const QString &title, const QString &message, bool error)
+{
+    if (!toastContainer || !toastStackLayout)
+        return;
+
+    auto *toast = new QFrame(toastContainer);
+    toast->setObjectName("toastNotification");
+    toast->setFixedWidth(360);
+    toast->setMinimumHeight(76);
+    toast->setProperty("error", error);
+
+    auto *toastLayout = new QHBoxLayout(toast);
+    toastLayout->setContentsMargins(14, 10, 10, 10);
+    toastLayout->setSpacing(10);
+
+    auto *toastMark = new QLabel(error ? "!" : "✓", toast);
+    toastMark->setObjectName("toastMark");
+    toastMark->setFixedSize(32, 32);
+    toastMark->setAlignment(Qt::AlignCenter);
+    toastMark->setProperty("error", error);
+
+    auto *toastText = new QVBoxLayout;
+    toastText->setSpacing(2);
+    auto *titleLabel = new QLabel(title, toast);
+    titleLabel->setObjectName("toastTitle");
+    auto *msgLabel = new QLabel(message, toast);
+    msgLabel->setObjectName("toastMessage");
+    msgLabel->setWordWrap(true);
+    toastText->addWidget(titleLabel);
+    toastText->addWidget(msgLabel);
+    toastText->addStretch();
+
+    auto *close = new QPushButton("×", toast);
+    close->setObjectName("toastClose");
+    close->setFixedSize(24, 24);
+
+    toastLayout->addWidget(toastMark);
+    toastLayout->addLayout(toastText, 1);
+    toastLayout->addWidget(close, 0, Qt::AlignTop);
+
+    toastStackLayout->addWidget(toast);
+    toastContainer->adjustSize();
+    positionToast();
+    toastContainer->raise();
+    toastContainer->show();
+
+    auto dismiss = [this, toast] {
+        if (!toast || !toastStackLayout)
+            return;
+        toastStackLayout->removeWidget(toast);
+        toast->deleteLater();
+        toastContainer->adjustSize();
+        if (toastStackLayout->count() == 0)
+            toastContainer->hide();
+    };
+
+    connect(close, &QPushButton::clicked, toast, dismiss);
+    QTimer::singleShot(2000, toast, dismiss);
+}
