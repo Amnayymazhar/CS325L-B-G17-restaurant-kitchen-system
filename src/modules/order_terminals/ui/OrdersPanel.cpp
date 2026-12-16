@@ -156,3 +156,59 @@ OrdersPanel::OrdersPanel(QWidget *parent) : QWidget(parent)
     rebuildMenu();
     refreshCart();
 }
+
+void OrdersPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    rebuildMenu();
+}
+
+void OrdersPanel::rebuildMenu()
+{
+    if (!menuLayout)
+        return;
+    while (QLayoutItem *item = menuLayout->takeAt(0)) {
+        if (item->widget())
+            item->widget()->deleteLater();
+        delete item;
+    }
+
+    int columns = width() < 760 ? 2 : 3;
+    if (width() < 560)
+        columns = 1;
+
+    int column = 0;
+    int row = 0;
+    for (const auto &item : menuItems) {
+        if (selectedCategory != "All" && categoryFor(item.name) != selectedCategory)
+            continue;
+
+        auto *card = new QFrame(menuLayout->parentWidget());
+        card->setObjectName("menuCard");
+        card->setMinimumHeight(92);
+        auto *cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(10, 8, 10, 8);
+        cardLayout->setSpacing(4);
+        auto *name = new QLabel(item.name, card);
+        name->setObjectName("menuName");
+        name->setWordWrap(true);
+        auto *meta = new QLabel(QString("%1  •  $%2")
+            .arg(categoryFor(item.name)).arg(item.price, 0, 'f', 2), card);
+        meta->setObjectName("menuMeta");
+        auto *duration = new QLabel(QString("Ready in %1 sec").arg(item.cookSeconds), card);
+        duration->setObjectName("menuMeta");
+        auto *add = new QPushButton("+ Add", card);
+        add->setObjectName("menuAdd");
+        add->setFixedHeight(32);
+        cardLayout->addWidget(name);
+        cardLayout->addWidget(meta);
+        cardLayout->addWidget(duration);
+        cardLayout->addWidget(add);
+        connect(add, &QPushButton::clicked, this, [this, name = item.name] { addItem(name); });
+        menuLayout->addWidget(card, row, column);
+        if (++column >= columns) {
+            column = 0;
+            ++row;
+        }
+    }
+}
