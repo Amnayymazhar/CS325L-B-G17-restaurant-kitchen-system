@@ -55,3 +55,45 @@ KitchenModule::~KitchenModule()
 	pthread_mutex_destroy(&pauseMutex);
 	sem_destroy(&availableStoves);
 }
+void KitchenModule::setScheduling(DishScheduling value) { algorithm = value; }
+KitchenModule::DishScheduling KitchenModule::scheduling() const { return algorithm; }
+int KitchenModule::maxStoves() const { return 3; }
+int KitchenModule::tryAcquireStove()
+{
+	if (sem_trywait(&availableStoves) != 0)
+		return 0;
+	pthread_mutex_lock(&stoveMutex);
+	for (int index = 0; index < 3; ++index) {
+		if (!stoveBusy[index]) {
+			stoveBusy[index] = true;
+			pthread_mutex_unlock(&stoveMutex);
+			return index + 1;
+		}
+	}
+	pthread_mutex_unlock(&stoveMutex);
+	sem_post(&availableStoves);
+	return 0;
+}
+
+void KitchenModule::releaseStove(int stoveNumber)
+{
+	if (stoveNumber < 1 || stoveNumber > 3)
+		return;
+	pthread_mutex_lock(&stoveMutex);
+	const bool wasBusy = stoveBusy[stoveNumber - 1];
+	stoveBusy[stoveNumber - 1] = false;
+	pthread_mutex_unlock(&stoveMutex);
+	if (wasBusy)
+		sem_post(&availableStoves);
+}
+int KitchenModule::chefThreadCount() const { return chefThreadsStarted; }
+void KitchenModule::lockCookingQueue() { pthread_mutex_lock(&cookingQueueMutex); }
+void KitchenModule::unlockCookingQueue() { pthread_mutex_unlock(&cookingQueueMutex); }
+
+void KitchenModule::enqueueChefTask(std::function<void()> task)
+{
+	pthread_mutex_lock(&chefTasksMutex);
+	chefTasks.enqueue(std::move(task));
+	pthread_mutex_unlock(&chefTasksMutex);
+	sem_post(&chefTasksAvailable);
+}
