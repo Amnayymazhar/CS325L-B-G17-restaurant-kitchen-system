@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Architecture</title><link rel="stylesheet" href="../assets/styles.css">
+</head>
+<body data-page="architecture">
+<aside class="sidebar">
+  <div class="brand"><div class="brand-mark">RO</div><div><strong>Restaurant OS</strong><span>Technical documentation</span></div></div>
+  <nav id="nav">
+    <p class="nav-label">Start</p><a href="../index.html">Overview</a><a class="active" href="architecture.html">Architecture</a><a href="startup.html">Startup &amp; build</a>
+    <p class="nav-label">Core modules</p><a href="order-terminals.html">Order Terminals</a><a href="kitchen.html">Kitchen</a><a href="billing.html">Billing &amp; Delivery</a>
+    <p class="nav-label">Systems</p><a href="processes.html">Processes &amp; workers</a><a href="ipc.html">Pipes &amp; FIFOs</a><a href="signals.html">Signals</a><a href="threads-sync.html">Threads &amp; synchronization</a><a href="scheduling.html">Scheduling algorithms</a>
+    <p class="nav-label">Interface &amp; xv6</p><a href="ui.html">User interface</a><a href="xv6.html">xv6 implementation</a><a href="troubleshooting.html">Troubleshooting</a>
+  </nav>
+</aside>
+<main class="main"><div class="content">
+  <div class="eyebrow">CORE SYSTEM / ARCHITECTURE</div>
+  <h1>System architecture</h1>
+  <p class="lead">There is one Qt application, three independently organized modules, one central integration controller, and several real POSIX child worker processes.</p>
+  <div class="page-grid"><div class="main-copy">
+    <div class="diagram"><div class="node"><b>Qt UI</b><br><small>RestaurantWindow</small></div><span class="arrow">↔</span><div class="node"><b>Controller</b><br><small>RestaurantController</small></div><span class="arrow">→</span><div class="node"><b>Workers</b><br><small>terminal / chef / rider</small></div></div>
+    <h2>Central entry point</h2>
+    <p><code>src/main.cpp</code> creates <code>QApplication</code>, creates <code>RestaurantWindow</code>, shows it, and enters <code>app.exec()</code>. Internal order, cooking, and billing logic stays outside <code>main.cpp</code>.</p>
+    <h2>Central controller</h2>
+    <p><code>RestaurantController</code> records order/dish/bill state, starts workers, reads named FIFOs, reaps children, owns shared timers, and emits Qt signals to the GUI. It is the integration owner, not a replacement for the module folders.</p>
+    <h2>Orders module</h2>
+    <p><code>src/modules/order_terminals/</code> contains terminal scheduling, a 10-order semaphore, the waiting-order queue, and the FIFO 1 writer thread.</p>
+    <h2>Kitchen module</h2>
+    <p><code>src/modules/kitchen/</code> contains stove capacity, cooking queue synchronization, chef pthreads, and SJF/Priority policy selection.</p>
+    <h2>Billing module</h2>
+    <p><code>src/modules/billing_delivery/</code> contains rider capacity, bill/sales synchronization, billing pthread tasks, delivery tracking, and First Fit/Best Fit memory allocation.</p>
+    <h2>Shared data</h2>
+    <p><code>src/domain/Records.h</code> defines <code>OrderRecord</code>, <code>DishRecord</code>, <code>BillRecord</code>, and experiment snapshot types. These structures are GUI-visible copies of state owned by the controller; modules communicate through defined methods and FIFOs rather than directly editing another module's private records.</p>
+    <h2>Thread-safe GUI boundary</h2>
+    <p>Child output and FIFO reader code never directly modify Qt widgets from worker threads. State changes are published as Qt signals and processed by the Qt event loop.</p>
+    <div class="callout ok"><strong>One application</strong>The final executable is one <code>restaurant_system</code> process. It launches <code>restaurant_worker</code> child processes only when work begins.</div>
+  </div>
+  <aside class="code-card"><header><span>ENTRY POINT</span><span>C++</span></header><pre>int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+
+    RestaurantWindow window;
+    window.show();
+
+    return app.exec();
+}</pre></aside></div>
+</div></main>
+<script src="../assets/docs.js"></script>
+</body></html>

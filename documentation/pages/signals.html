@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Signals</title><link rel="stylesheet" href="../assets/styles.css"></head>
+<body>
+<aside class="sidebar"><div class="brand"><div class="brand-mark">RO</div><div><strong>Restaurant OS</strong><span>Technical documentation</span></div></div><nav id="nav">
+<p class="nav-label">Start</p><a href="../index.html">Overview</a><a href="architecture.html">Architecture</a><a href="startup.html">Startup &amp; build</a>
+<p class="nav-label">Core modules</p><a href="order-terminals.html">Order Terminals</a><a href="kitchen.html">Kitchen</a><a href="billing.html">Billing &amp; Delivery</a>
+<p class="nav-label">Systems</p><a href="processes.html">Processes &amp; workers</a><a href="ipc.html">Pipes &amp; FIFOs</a><a class="active" href="signals.html">Signals</a><a href="threads-sync.html">Threads &amp; synchronization</a><a href="scheduling.html">Scheduling algorithms</a>
+<p class="nav-label">Interface &amp; xv6</p><a href="ui.html">User interface</a><a href="xv6.html">xv6 implementation</a><a href="troubleshooting.html">Troubleshooting</a></nav></aside>
+<main class="main"><div class="content">
+<div class="eyebrow">SIGNALS AND PROCESS CONTROL</div><h1>Signals</h1><p class="lead">The project uses POSIX signals for child reaping, Chef timers, rider notification, interrupt shutdown, and real process-group pause/resume.</p>
+<div class="page-grid"><div class="main-copy">
+<h2>Implemented signals</h2><table><thead><tr><th>Signal</th><th>Owner</th><th>Behavior</th></tr></thead><tbody>
+<tr><td><code>SIGCHLD</code></td><td>Process adapter</td><td>Marks child completion; <code>waitpid(..., WNOHANG)</code> reaps it</td></tr>
+<tr><td><code>SIGALRM</code></td><td>Chef worker</td><td>Marks that the dish cooking timer expired</td></tr>
+<tr><td><code>SIGUSR1</code></td><td>Rider → Controller</td><td>Reports a rider delivery notification</td></tr>
+<tr><td><code>SIGINT</code></td><td>Controller</td><td>Requests coordinated application shutdown</td></tr>
+<tr><td><code>SIGSTOP</code></td><td>Chef process group</td><td>Stops active chef processes</td></tr>
+<tr><td><code>SIGCONT</code></td><td>Chef process group</td><td>Continues stopped chef processes</td></tr></tbody></table>
+<h2>Child handling</h2><p><code>PosixWorkerProcess</code> installs a shared <code>SIGCHLD</code> handler and also has a 25 ms reap timer. Each process calls <code>waitpid()</code> for its own PID. This avoids global wait loops that could accidentally reap another module's process.</p>
+<h2>Chef timers</h2><p>The Chef worker uses <code>ualarm()</code> for one dish duration. <code>SIGALRM</code> sets an expiration flag. The process waits for that flag before reporting <code>DONE</code>.</p>
+<h2>Pause and resume</h2><pre>killpg(chefProcessGroup, SIGSTOP);
+killpg(chefProcessGroup, SIGCONT);</pre>
+<p>Child processes are assigned process groups with <code>setpgid()</code>. Pause therefore freezes the actual process, not just a GUI progress bar.</p>
+<h2>Interrupt shutdown</h2><p>The controller's signal handler sets a flag instead of calling Qt or POSIX cleanup functions directly. The Qt timer polls the flag and calls normal shutdown logic on the Qt thread.</p>
+</div><aside class="code-card"><header><span>SIGNAL HANDLER</span><span>C</span></header><pre>struct sigaction action {};
+action.sa_handler = handler;
+sigemptyset(&amp;action.sa_mask);
+action.sa_flags = SA_RESTART;
+
+sigaction(SIGINT, &amp;action, nullptr);
+sigaction(SIGUSR1, &amp;action, nullptr);
+sigaction(SIGCHLD, &amp;action, nullptr);</pre></aside></div>
+</div></main><script src="../assets/docs.js"></script></body></html>

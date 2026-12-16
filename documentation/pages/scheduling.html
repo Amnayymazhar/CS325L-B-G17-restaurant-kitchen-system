@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scheduling Algorithms</title><link rel="stylesheet" href="../assets/styles.css"></head>
+<body>
+<aside class="sidebar"><div class="brand"><div class="brand-mark">RO</div><div><strong>Restaurant OS</strong><span>Technical documentation</span></div></div><nav id="nav">
+<p class="nav-label">Start</p><a href="../index.html">Overview</a><a href="architecture.html">Architecture</a><a href="startup.html">Startup &amp; build</a>
+<p class="nav-label">Core modules</p><a href="order-terminals.html">Order Terminals</a><a href="kitchen.html">Kitchen</a><a href="billing.html">Billing &amp; Delivery</a>
+<p class="nav-label">Systems</p><a href="processes.html">Processes &amp; workers</a><a href="ipc.html">Pipes &amp; FIFOs</a><a href="signals.html">Signals</a><a href="threads-sync.html">Threads &amp; synchronization</a><a class="active" href="scheduling.html">Scheduling algorithms</a>
+<p class="nav-label">Interface &amp; xv6</p><a href="ui.html">User interface</a><a href="xv6.html">xv6 implementation</a><a href="troubleshooting.html">Troubleshooting</a></nav></aside>
+<main class="main"><div class="content">
+<div class="eyebrow">ALGORITHMS / QUEUES</div><h1>Scheduling algorithms</h1><p class="lead">The project has separate algorithm comparisons for terminal waiting, Kitchen cooking, and bill memory allocation. The Experiments tab visualizes these measurements.</p>
+<div class="page-grid"><div class="main-copy">
+<h2>Order Terminals: FCFS and Round Robin</h2><table><thead><tr><th>Algorithm</th><th>Selection</th><th>Graph</th></tr></thead><tbody>
+<tr><td>FCFS</td><td>Oldest order and jobs first</td><td>Average waiting time vs order count</td></tr>
+<tr><td>Round Robin</td><td>Each waiting job receives one 250 ms turn</td><td>Average waiting time vs order count</td></tr></tbody></table>
+<h2>Kitchen: SJF and Priority</h2><table><thead><tr><th>Algorithm</th><th>Selection</th><th>Graph</th></tr></thead><tbody>
+<tr><td>SJF</td><td>Shortest cooking duration first</td><td>Average turnaround time vs dish count</td></tr>
+<tr><td>Priority</td><td><code>urgent</code>, then <code>pizza</code>, then normal dishes</td><td>Average turnaround time vs dish count</td></tr></tbody></table>
+<h2>Billing: First Fit and Best Fit</h2><table><thead><tr><th>Algorithm</th><th>Selection</th><th>Graph</th></tr></thead><tbody>
+<tr><td>First Fit</td><td>First large-enough bill-memory block</td><td>Unused memory bytes vs bill count</td></tr>
+<tr><td>Best Fit</td><td>Smallest large-enough bill-memory block</td><td>Unused memory bytes vs bill count</td></tr></tbody></table>
+<h2>Pause experiment</h2><p>The application records pause duration in seconds against order completion time in seconds. It can show how accumulated pause duration affects completion measurements.</p>
+<h2>How measurements work</h2><p>The Experiments tab is based on actual project records where available. It derives order waiting and cooking data from the controller, current Dish records, and bill memory records. New experiments use the real workload as it arrives rather than a fixed success screenshot.</p>
+<div class="callout ok"><strong>Fair comparisons</strong>SJF and Priority both use the same current dish workload and record turnaround over the same selected dish count.</div>
+</div><aside class="code-card"><header><span>SJF / PRIORITY</span><span>C++</span></header><pre>if (algorithm == "Priority")
+    return priority(a.name)
+         > priority(b.name);
+
+return a.seconds < b.seconds;</pre></aside></div>
+</div></main><script src="../assets/docs.js"></script></body></html>

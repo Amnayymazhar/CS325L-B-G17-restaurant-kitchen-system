@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Restaurant OS — Project Documentation</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">RO</div><div><strong>Restaurant OS</strong><span>Technical documentation</span></div></div>
+    <label class="search"><span>⌕</span><input id="search" placeholder="Search documentation"></label>
+    <nav id="nav">
+      <p class="nav-label">Start</p>
+      <a class="active" href="index.html"><span>01</span>Overview</a>
+      <a href="pages/architecture.html"><span>02</span>Architecture</a>
+      <a href="pages/startup.html"><span>03</span>Startup & build</a>
+      <p class="nav-label">Core modules</p>
+      <a href="pages/order-terminals.html"><span>04</span>Order Terminals</a>
+      <a href="pages/kitchen.html"><span>05</span>Kitchen</a>
+      <a href="pages/billing.html"><span>06</span>Billing & Delivery</a>
+      <p class="nav-label">Systems</p>
+      <a href="pages/processes.html"><span>07</span>Processes & workers</a>
+      <a href="pages/ipc.html"><span>08</span>Pipes & FIFOs</a>
+      <a href="pages/signals.html"><span>09</span>Signals</a>
+      <a href="pages/threads-sync.html"><span>10</span>Threads & synchronization</a>
+      <a href="pages/scheduling.html"><span>11</span>Scheduling algorithms</a>
+      <p class="nav-label">Interface & xv6</p>
+      <a href="pages/ui.html"><span>12</span>User interface</a>
+      <a href="pages/xv6.html"><span>13</span>xv6 implementation</a>
+      <a href="pages/troubleshooting.html"><span>14</span>Troubleshooting</a>
+    </nav>
+  </aside>
+
+  <main class="main"><div class="content">
+    <div class="eyebrow">DOCUMENTATION / PROJECT OVERVIEW</div>
+    <h1>Restaurant Kitchen System</h1>
+    <p class="lead">A complete Qt restaurant application that moves a real order through terminal intake, Kitchen preparation, billing, and delivery using Linux/POSIX processes, pipes, FIFOs, signals, pthreads, semaphores, and mutexes.</p>
+
+    <div class="hero-card">
+      <div><span class="pill">LIVE SYSTEM</span><h2>One application.<br>Four clear stages.</h2><p>Place an order and watch its state change across the three specialist modules.</p></div>
+      <div class="flow-preview"><b>TERMINAL</b><i>→</i><b>KITCHEN</b><i>→</i><b>BILLING</b><i>→</i><b>DELIVERY</b></div>
+    </div>
+
+    <h2>How the project works</h2>
+    <p>When a user places an order, <code>RestaurantController</code> validates it and reserves one of ten active-order slots. A terminal worker reports the table and dish list. The order crosses <code>/tmp/orders_fifo</code> into the Kitchen, where dish records are queued under a three-stove limit. Each assigned order uses a real Chef process and writes progress and completion lines. When every dish is Ready, the controller creates a bill and acquires one of two rider slots. The rider process delivers the order, payment/delivery state returns through <code>/tmp/status_fifo</code>, and the active-order slot is released.</p>
+
+    <div class="cards">
+      <article><span class="card-num">01</span><h3>Responsive interface</h3><p>Qt receives worker status through socket notifiers and queued signals while processes run independently.</p></article>
+      <article><span class="card-num">02</span><h3>Separate modules</h3><p>Terminal, Kitchen, and Billing logic live in separate source folders with separate synchronization and data responsibilities.</p></article>
+      <article><span class="card-num">03</span><h3>Real OS concepts</h3><p>The project uses actual <code>fork()</code>, <code>execv()</code>, <code>waitpid()</code>, anonymous pipes, named FIFOs, signals, pthreads, semaphores, mutexes, and process groups.</p></article>
+    </div>
+
+    <h2>Project at a glance</h2>
+    <table><thead><tr><th>Area</th><th>Implementation</th><th>Main file</th></tr></thead><tbody>
+      <tr><td>Application window</td><td>Qt main-window shell</td><td><code>src/ui/RestaurantWindow.h</code></td></tr>
+      <tr><td>Order flow</td><td>Controller and terminal worker</td><td><code>src/services/RestaurantController.cpp</code></td></tr>
+      <tr><td>Kitchen</td><td>Chef queue and progress</td><td><code>src/modules/kitchen/</code></td></tr>
+      <tr><td>Billing</td><td>Bills and riders</td><td><code>src/modules/billing_delivery/</code></td></tr>
+      <tr><td>Worker executable</td><td>Terminal, chef, rider roles</td><td><code>src/worker.cpp</code></td></tr>
+    </tbody></table>
+  </div></main>
+
+  <aside class="toc"><h4>ON THIS PAGE</h4><a href="#">Overview</a><a href="#how-the-project-works">How it works</a><a href="#project-at-a-glance">Project at a glance</a><div class="toc-card"><span>NEXT</span><a href="pages/architecture.html">Architecture →</a></div></aside>
+  <script src="assets/docs.js"></script>
+</body>
+</html>
