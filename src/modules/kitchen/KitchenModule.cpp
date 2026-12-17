@@ -55,6 +55,7 @@ KitchenModule::~KitchenModule()
 	pthread_mutex_destroy(&pauseMutex);
 	sem_destroy(&availableStoves);
 }
+
 void KitchenModule::setScheduling(DishScheduling value) { algorithm = value; }
 KitchenModule::DishScheduling KitchenModule::scheduling() const { return algorithm; }
 int KitchenModule::maxStoves() const { return 3; }
@@ -97,6 +98,7 @@ void KitchenModule::enqueueChefTask(std::function<void()> task)
 	pthread_mutex_unlock(&chefTasksMutex);
 	sem_post(&chefTasksAvailable);
 }
+
 void KitchenModule::enqueueCookingTask(int durationMs, std::shared_ptr<std::atomic_bool> cancelled,
                                        std::function<void()> started, std::function<void(int)> progress,
                                        std::function<void(int)> completed)
