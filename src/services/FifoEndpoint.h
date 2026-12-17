@@ -224,3 +224,77 @@ private:
         }
         enqueueControl("ACK|" + source.toUtf8() + "|" + idBytes + "\n");
     }
+
+    bool sendFrame(const QByteArray &frame)
+    {
+        const QByteArray path = outputPath.toLocal8Bit();
+        const auto retryDelay = std::chrono::milliseconds(100);
+        int descriptor = -1;
+        while (!stoppingWriter) {
+            descriptor = ::open(path.constData(), O_WRONLY | O_NONBLOCK);
+            if (descriptor >= 0)
+                break;
+            if (errno != ENXIO && errno != EINTR && errno != ENOENT)
+                return false;
+            std::this_thread::sleep_for(retryDelay);
+        }
+        if (descriptor < 0)
+            return false;
+
+        ssize_t result;
+        do {
+            result = ::write(descriptor, frame.constData(), static_cast<size_t>(frame.size()));
+        } while (result < 0 && errno == EINTR && !stoppingWriter);
+        const int writeError = errno;
+        ::close(descriptor);
+        if (result == frame.size())
+            return true;
+        if (result < 0 && (writeError == EAGAIN || writeError == EWOULDBLOCK))
+            return false;
+        return false;
+    }
+
+    static void *readerMain(void *context)
+    {
+        auto *endpoint = static_cast<FifoEndpoint *>(context);
+        const QByteArray path = endpoint->inputPath.toLocal8Bit();
+        int descriptor = -1;
+        QByteArray buffer;
+        while (!endpoint->stoppingReader) {
+            if (descriptor < 0)
+                descriptor = ::open(path.constData(), O_RDONLY | O_NONBLOCK);
+            if (descriptor < 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            pollfd watched {descriptor, POLLIN, 0};
+            const int ready = ::poll(&watched, 1, 100);
+            if (ready <= 0)
+                continue;
+            if (!(watched.revents & POLLIN)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
+            char bytes[2048];
+            for (;;) {
+                const ssize_t count = ::read(descriptor, bytes, sizeof(bytes));
+                if (count > 0) {
+                    buffer.append(bytes, static_cast<int>(count));
+                    continue;
+                }
+                if (count < 0 && errno == EINTR)
+                    continue;
+                break;
+            }
+            int newline = -1;
+            while ((newline = buffer.indexOf('\n')) >= 0) {
+                const QByteArray line = buffer.left(newline).trimmed();
+                buffer.remove(0, newline + 1);
+                if (!line.isEmpty())
+                    endpoint->receiveLine(line);
+            }
+        }
+        if (descriptor >= 0)
+            ::close(descriptor);
+        return nullptr;
+    }

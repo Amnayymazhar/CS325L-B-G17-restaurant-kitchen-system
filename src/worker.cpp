@@ -77,3 +77,33 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+    if (role == "chef") {
+        std::string command;
+        while (!interrupted && std::getline(std::cin, command)) {
+            if (command == "QUIT")
+                break;
+            if (command.rfind("COOK|", 0) != 0)
+                continue;
+            const size_t dishStart = command.find("dish=");
+            const size_t durationStart = command.find("|milliseconds=");
+            if (dishStart == std::string::npos || durationStart == std::string::npos)
+                continue;
+            const std::string dish = command.substr(dishStart + 5,
+                durationStart - (dishStart + 5));
+            int durationMs = 0;
+            try {
+                durationMs = std::max(1, std::stoi(command.substr(durationStart + 14)));
+            } catch (...) {
+                std::cerr << "Invalid cooking duration command\n";
+                return 2;
+            }
+            timerExpired = 0;
+            std::cout << "COOKING|dish=" << dish << "|progress=0\n" << std::flush;
+            while (!interrupted && !timerExpired)
+                ::poll(nullptr, 0, 50);
+            if (interrupted)
+                return 130;
+            std::cout << "DONE|dish=" << dish << "|milliseconds=" << durationMs << '\n' << std::flush;
+        }
+        return 0;
+    }
