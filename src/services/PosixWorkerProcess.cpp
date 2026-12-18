@@ -70,3 +70,86 @@ bool takeChildStatus(pid_t pid, int *status)
     return false;
 }
 }
+
+bool PosixWorkerProcess::writeToStandardInput(const QByteArray &data)
+{
+    if (!running || inputFd < 0)
+        return false;
+    ssize_t written = 0;
+    while (written < data.size()) {
+        const ssize_t count = ::write(inputFd, data.constData() + written,
+                                      static_cast<size_t>(data.size() - written));
+        if (count > 0) {
+            written += count;
+            continue;
+        }
+        if (count < 0 && errno == EINTR)
+            continue;
+        return false;
+    }
+    return true;
+}
+
+qint64 PosixWorkerProcess::processId() const
+{
+    return static_cast<qint64>(pid);
+}
+
+QProcess::ProcessState PosixWorkerProcess::state() const
+{
+    return running ? QProcess::Running : QProcess::NotRunning;
+}
+
+void PosixWorkerProcess::terminate()
+{
+    if (running)
+        ::kill(pid, SIGTERM);
+}
+
+void PosixWorkerProcess::kill()
+{
+    if (running)
+        ::kill(pid, SIGKILL);
+}
+
+bool PosixWorkerProcess::waitForFinished(int timeoutMs)
+{
+    if (!running)
+        return true;
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (running && elapsed.elapsed() < timeoutMs) {
+        reapIfFinished();
+        if (running)
+            usleep(1000);
+    }
+    return !running;
+}
+
+void PosixWorkerProcess::readAvailable()
+{
+    pthread_mutex_lock(&outputBufferMutex);
+    const bool received = !outputBuffer.isEmpty();
+    pthread_mutex_unlock(&outputBufferMutex);
+    if (received)
+        emit readyReadStandardOutput();
+}
+
+void PosixWorkerProcess::reapIfFinished()
+{
+    readAvailable();
+    if (!running)
+        return;
+
+    int status = 0;
+    pid_t result = -1;
+    if (takeChildStatus(pid, &status)) {
+        result = pid;
+    } else {
+        result = ::waitpid(pid, &status, WNOHANG);
+        if (result == 0)
+            return;
+        if (result < 0 && errno == EINTR)
+            return;
+    }
