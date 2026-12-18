@@ -2,9 +2,9 @@
 #include "components/UiTheme.h"
 #include "components/LiveHeader.h"
 #include "components/MetricCard.h"
-#include "../modules/order_terminals/ui/OrdersPanel.h"
-#include "../modules/kitchen/ui/KitchenPanel.h"
-#include "../modules/billing_delivery/ui/DeliveryPanel.h"
+#include "../modules/Module1-249588/ui/OrdersPanel.h"
+#include "../modules/Module2-249575/ui/KitchenPanel.h"
+#include "../modules/Module3-249578/ui/DeliveryPanel.h"
 #include "panels/ExperimentPanel.h"
 #include <QHBoxLayout>
 #include <QLabel>
@@ -80,7 +80,6 @@ RestaurantWindow::RestaurantWindow(QWidget *parent) : QMainWindow(parent)
     toastContainer->hide();
 }
 
-
 void RestaurantWindow::showToast(const QString &title, const QString &message, bool error)
 {
     if (!toastContainer || !toastStackLayout)
@@ -140,6 +139,7 @@ void RestaurantWindow::showToast(const QString &title, const QString &message, b
     connect(close, &QPushButton::clicked, toast, dismiss);
     QTimer::singleShot(2000, toast, dismiss);
 }
+
 void RestaurantWindow::positionToast()
 {
     if (!toastContainer)

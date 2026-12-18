@@ -26,18 +26,18 @@ add_executable(restaurant_system
     src/ui/components/UiTheme.cpp
     src/ui/panels/ExperimentPanel.h
     src/ui/panels/ExperimentPanel.cpp
-    src/modules/order_terminals/OrderTerminalModule.h
-    src/modules/order_terminals/OrderTerminalModule.cpp
-    src/modules/kitchen/KitchenModule.h
-    src/modules/kitchen/KitchenModule.cpp
-    src/modules/billing_delivery/BillingDeliveryModule.h
-    src/modules/billing_delivery/BillingDeliveryModule.cpp
-    src/modules/order_terminals/ui/OrdersPanel.h
-    src/modules/order_terminals/ui/OrdersPanel.cpp
-    src/modules/kitchen/ui/KitchenPanel.h
-    src/modules/kitchen/ui/KitchenPanel.cpp
-    src/modules/billing_delivery/ui/DeliveryPanel.h
-    src/modules/billing_delivery/ui/DeliveryPanel.cpp
+    src/modules/Module1-249588/OrderTerminalModule.h
+    src/modules/Module1-249588/OrderTerminalModule.cpp
+    src/modules/Module2-249575/KitchenModule.h
+    src/modules/Module2-249575/KitchenModule.cpp
+    src/modules/Module3-249578/BillingDeliveryModule.h
+    src/modules/Module3-249578/BillingDeliveryModule.cpp
+    src/modules/Module1-249588/ui/OrdersPanel.h
+    src/modules/Module1-249588/ui/OrdersPanel.cpp
+    src/modules/Module2-249575/ui/KitchenPanel.h
+    src/modules/Module2-249575/ui/KitchenPanel.cpp
+    src/modules/Module3-249578/ui/DeliveryPanel.h
+    src/modules/Module3-249578/ui/DeliveryPanel.cpp
 )
 
 add_executable(restaurant_worker
@@ -61,12 +61,12 @@ if(BUILD_TESTING)
         src/services/PosixWorkerProcess.h
         src/services/PosixWorkerProcess.cpp
         src/domain/Records.h
-        src/modules/order_terminals/OrderTerminalModule.h
-        src/modules/order_terminals/OrderTerminalModule.cpp
-        src/modules/kitchen/KitchenModule.h
-        src/modules/kitchen/KitchenModule.cpp
-        src/modules/billing_delivery/BillingDeliveryModule.h
-        src/modules/billing_delivery/BillingDeliveryModule.cpp
+        src/modules/Module1-249588/OrderTerminalModule.h
+        src/modules/Module1-249588/OrderTerminalModule.cpp
+        src/modules/Module2-249575/KitchenModule.h
+        src/modules/Module2-249575/KitchenModule.cpp
+        src/modules/Module3-249578/BillingDeliveryModule.h
+        src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
     set_target_properties(restaurant_integration_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
@@ -83,12 +83,12 @@ if(BUILD_TESTING)
         src/services/PosixWorkerProcess.h
         src/services/PosixWorkerProcess.cpp
         src/domain/Records.h
-        src/modules/order_terminals/OrderTerminalModule.h
-        src/modules/order_terminals/OrderTerminalModule.cpp
-        src/modules/kitchen/KitchenModule.h
-        src/modules/kitchen/KitchenModule.cpp
-        src/modules/billing_delivery/BillingDeliveryModule.h
-        src/modules/billing_delivery/BillingDeliveryModule.cpp
+        src/modules/Module1-249588/OrderTerminalModule.h
+        src/modules/Module1-249588/OrderTerminalModule.cpp
+        src/modules/Module2-249575/KitchenModule.h
+        src/modules/Module2-249575/KitchenModule.cpp
+        src/modules/Module3-249578/BillingDeliveryModule.h
+        src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
     set_target_properties(restaurant_chef_failure_recovery PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

@@ -248,3 +248,171 @@ void RestaurantController::placeOrder(int table, const QString &dishText, int de
         emit orderRejected("The active order queue is full (10 orders). Try again when a delivery completes.");
         return;
     }
+    const int number = nextOrder++;
+    heldOrderSlots.insert(number);
+    OrderRecord order;
+    order.number = number;
+    order.table = table;
+    order.dishes = dishes;
+    order.status = "Sending from terminal";
+    orders.append(order);
+    acceptedAt.insert(number, clock.elapsed());
+    deliveryDurations.insert(number, deliverySeconds);
+    publishOrders();
+    emit statusMessage(QString("Order #%1 accepted — terminal worker starting.").arg(number));
+    emit orderAccepted(number);
+    orderTerminalModule.submitTerminalOrder(number, table, orderedDishes);
+
+}
+
+void RestaurantController::setDishScheduling(const QString &algorithm)
+{
+    schedulingAlgorithm = algorithm == "Priority" ? "Priority" : "SJF";
+    kitchenModule.setScheduling(algorithm == "Priority"
+        ? restaurant::modules::KitchenModule::DishScheduling::Priority
+        : restaurant::modules::KitchenModule::DishScheduling::SJF);
+    scheduleChefs();
+}
+
+void RestaurantController::setTerminalScheduling(const QString &algorithm)
+{
+    terminalSchedulingAlgorithm = algorithm == "Round Robin" ? "Round Robin" : "FCFS";
+    orderTerminalModule.setScheduling(terminalSchedulingAlgorithm == "Round Robin"
+        ? restaurant::modules::OrderTerminalModule::SchedulingAlgorithm::RoundRobin
+        : restaurant::modules::OrderTerminalModule::SchedulingAlgorithm::FCFS);
+    publishExperiments();
+}
+
+void RestaurantController::setMemoryScheduling(const QString &algorithm)
+{
+    memorySchedulingAlgorithm = algorithm == "Best Fit" ? "Best Fit" : "First Fit";
+    billingModule.setMemoryAlgorithm(memorySchedulingAlgorithm == "Best Fit"
+        ? restaurant::modules::BillingDeliveryModule::MemoryAlgorithm::BestFit
+        : restaurant::modules::BillingDeliveryModule::MemoryAlgorithm::FirstFit);
+}
+
+void RestaurantController::setKitchenPaused(bool paused)
+{
+    if (paused == kitchenPaused)
+        return;
+    kitchenPaused = paused;
+    kitchenModule.setPaused(paused);
+    if (paused) {
+        pauseStartedAtMs = clock.elapsed();
+    } else if (pauseStartedAtMs >= 0) {
+        latestPauseDurationMs = clock.elapsed() - pauseStartedAtMs;
+        accumulatedPauseDurationMs += latestPauseDurationMs;
+        pauseIntervals.append(qMakePair(pauseStartedAtMs, clock.elapsed()));
+        pauseStartedAtMs = -1;
+    }
+    if (chefProcessGroup > 0)
+        ::killpg(chefProcessGroup, paused ? SIGSTOP : SIGCONT);
+    if (!paused)
+        scheduleChefs();
+    emit statusMessage(paused ? "Kitchen paused — active chefs are held." : "Kitchen resumed.");
+    publishExperiments();
+}
+
+void RestaurantController::launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
+                                        int stoveNumber)
+{
+    if (!QFileInfo::exists(workerPath)) {
+                                            if (role == WorkerRole::Chef) {
+            kitchenModule.releaseStove(stoveNumber);
+            activeChefs = qMax(0, activeChefs - 1);
+            cookingOrders.remove(order);
+            for (DishRecord &record : kitchenDishes) {
+                                                    if (record.order == order && record.name == dish &&
+                                                        record.status != "Ready") {
+                                                        record.status = "Cooking failed";
+                    record.stoveNumber = 0;
+                }
+            }
+                                                updateOrder(order, "Kitchen worker unavailable");
+            publishKitchen();
+        } else {
+            billingModule.releaseRider();
+        }
+        emit statusMessage("Cannot start worker: " + workerPath);
+        return;
+    }
+
+    auto *process = new PosixWorkerProcess(this);
+    WorkerInfo info{role, order, dish, seconds, stoveNumber};
+    workers.insert(process, info);
+    outputBuffers.insert(process, {});
+
+    QStringList arguments;
+    pid_t processGroup = 0;
+    switch (role) {
+    case WorkerRole::Chef:
+        arguments << "chef";
+        processGroup = chefProcessGroup > 0 ? chefProcessGroup : 0;
+        break;
+    case WorkerRole::Rider:
+        arguments << "rider" << QString::number(seconds * kMillisecondsPerRealSecond) << QString::number(order);
+        break;
+    }
+
+    connect(process, &PosixWorkerProcess::readyReadStandardOutput, this, [this, process] {
+        consumeOutput(process);
+    });
+    connect(process, &PosixWorkerProcess::started, this, [this, process, role, order, dish] {
+        if (role == WorkerRole::Rider) {
+            riderOrderByPid.insert(process->processId(), order);
+            return;
+        }
+        if (role != WorkerRole::Chef)
+            return;
+        for (DishRecord &record : kitchenDishes) {
+            if (record.order == order && record.name == dish &&
+                record.status == "Starting chef") {
+                record.processId = process->processId();
+            }
+        }
+        publishKitchen();
+    });
+    connect(process, &PosixWorkerProcess::finished, this,
+            [this, process](int exitCode, QProcess::ExitStatus exitStatus) {
+        consumeOutput(process);
+        const WorkerInfo info = workers.take(process);
+        outputBuffers.remove(process);
+        if (info.role == WorkerRole::Chef) {
+            if (exitStatus != QProcess::NormalExit || exitCode != 0 || !info.dish.isEmpty())
+                handleChefFailure(process, info);
+            else {
+                chefByOrder.remove(info.order);
+                if (chefByOrder.isEmpty())
+                    chefProcessGroup = -1;
+                chefStartedAt.remove(info.order);
+            }
+            scheduleChefs();
+        } else if (info.role == WorkerRole::Rider) {
+            activeRiders = qMax(0, activeRiders - 1);
+            billingModule.releaseRider();
+            const int index = billIndex(info.order);
+            if (exitStatus == QProcess::NormalExit && exitCode == 0 &&
+                riderOutputCompleted.contains(info.order)) {
+                completeRiderDelivery(info.order);
+                riderOutputCompleted.remove(info.order);
+            }
+            if ((exitStatus != QProcess::NormalExit || exitCode != 0) && index >= 0 &&
+                bills[index].status != "Delivered") {
+                bills[index].status = "Delivery failed";
+                updateOrder(info.order, "Delivery failed");
+                publishBills();
+                riderOutputCompleted.remove(info.order);
+                billingModule.releaseBillBlock(info.order);
+            }
+            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+                for (auto it = riderOrderByPid.begin(); it != riderOrderByPid.end();) {
+                    if (it.value() == info.order)
+                        it = riderOrderByPid.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            billingModule.notifyDeliveryAvailable();
+        }
+        process->deleteLater();
+    });

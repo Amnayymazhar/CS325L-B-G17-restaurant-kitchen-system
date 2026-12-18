@@ -25,11 +25,11 @@
     <h2>Central controller</h2>
     <p><code>RestaurantController</code> records order/dish/bill state, starts workers, reads named FIFOs, reaps children, owns shared timers, and emits Qt signals to the GUI. It is the integration owner, not a replacement for the module folders.</p>
     <h2>Orders module</h2>
-    <p><code>src/modules/order_terminals/</code> contains terminal scheduling, a 10-order semaphore, the waiting-order queue, and the FIFO 1 writer thread.</p>
+    <p><code>src/modules/Module1-249588/</code> contains terminal scheduling, a 10-order semaphore, the waiting-order queue, and the FIFO 1 writer thread.</p>
     <h2>Kitchen module</h2>
-    <p><code>src/modules/kitchen/</code> contains stove capacity, cooking queue synchronization, chef pthreads, and SJF/Priority policy selection.</p>
+    <p><code>src/modules/Module2-249575/</code> contains stove capacity, cooking queue synchronization, chef pthreads, and SJF/Priority policy selection.</p>
     <h2>Billing module</h2>
-    <p><code>src/modules/billing_delivery/</code> contains rider capacity, bill/sales synchronization, billing pthread tasks, delivery tracking, and First Fit/Best Fit memory allocation.</p>
+    <p><code>src/modules/Module3-249578/</code> contains rider capacity, bill/sales synchronization, billing pthread tasks, delivery tracking, and First Fit/Best Fit memory allocation.</p>
     <h2>Shared data</h2>
     <p><code>src/domain/Records.h</code> defines <code>OrderRecord</code>, <code>DishRecord</code>, <code>BillRecord</code>, and experiment snapshot types. These structures are GUI-visible copies of state owned by the controller; modules communicate through defined methods and FIFOs rather than directly editing another module's private records.</p>
     <h2>Thread-safe GUI boundary</h2>

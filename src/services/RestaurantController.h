@@ -1,9 +1,9 @@
 #pragma once
 
 #include "../domain/Records.h"
-#include "../modules/order_terminals/OrderTerminalModule.h"
-#include "../modules/kitchen/KitchenModule.h"
-#include "../modules/billing_delivery/BillingDeliveryModule.h"
+#include "../modules/Module1-249588/OrderTerminalModule.h"
+#include "../modules/Module2-249575/KitchenModule.h"
+#include "../modules/Module3-249578/BillingDeliveryModule.h"
 #include "PosixWorkerProcess.h"
 
 #include <QObject>
@@ -100,3 +100,33 @@ private:
     QString readyFifo = "/tmp/ready_fifo";
     QString statusFifo = "/tmp/status_fifo";
     QHash<QString, QPair<quint64, quint64>> ownedFifoIdentity;
+
+    void launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
+                      int stoveNumber = 0);
+    void queueCookingTask(int order, const QString &dish, int seconds);
+    void handleChefFailure(PosixWorkerProcess *process, const WorkerInfo &info);
+    void consumeOutput(PosixWorkerProcess *process);
+    void handleWorkerLine(PosixWorkerProcess *process, const QByteArray &line);
+    void scheduleChefs();
+    void finishDish(int order, const QString &dish);
+    void createBillIfReady(int order);
+    void completeBilling(int order,
+        const restaurant::modules::BillingDeliveryModule::BillCalculation &calculation);
+    void dispatchRiders();
+    void completeRiderDelivery(int order);
+    void finishDelivery(int order);
+    void updateOrder(int number, const QString &status);
+    void publishOrders();
+    void publishKitchen();
+    void publishBills();
+    int orderIndex(int number) const;
+    int billIndex(int number) const;
+    bool createFifos();
+    void removeFifos();
+    void releaseOrderSlot(int order);
+    void handleKitchenOrder(int order, int table, const QVector<OrderedDish> &dishes);
+    void handleBillingReady(int order, const QString &dish, int cookingSeconds);
+    void handleDeliveredStatus(int order);
+    void publishExperiments();
+    ExperimentSnapshot experimentSnapshot() const;
+};
