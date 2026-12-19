@@ -15,3 +15,440 @@ The application, its POSIX workers, and its xv6 work are independent projects in
 ## System in one sentence
 
 When an order is placed, a terminal worker sends it to the Kitchen; the Kitchen starts one real chef process per active order and cooks each dish for its menu-defined duration; ready information goes to Billing, which creates a bill and dispatches a rider; the rider's delivered/paid status returns to Orders.
+
+## Verified status
+
+The following commands and behaviors were verified:
+
+- Clean CMake configuration and build: **PASS**
+- Qt application startup under `QT_QPA_PLATFORM=offscreen`: **PASS**
+- Integration smoke test: **PASS**
+- Named FIFO cleanup: **PASS**
+- No leftover restaurant processes after tests: **PASS**
+- xv6 boot in QEMU and custom syscall tests: **PASS**
+
+## How the application is organized
+
+```text
+restaurant-system/
+├── CMakeLists.txt
+├── README.md
+├── src/
+│   ├── main.cpp
+│   ├── domain/
+│   │   └── Records.h
+│   ├── modules/
+│   │   ├── Module1-249588/
+│   │   ├── Module2-249575/
+│   │   └── Module3-249578/
+│   ├── services/
+│   │   ├── RestaurantController.h/.cpp
+│   │   └── PosixWorkerProcess.h/.cpp
+│   ├── ui/
+│   │   ├── RestaurantWindow.h/.cpp
+│   │   ├── DashboardWindow.cpp
+│   │   ├── components/
+│   │   └── panels/
+│   └── worker.cpp
+├── tests/
+│   └── integration_smoke.cpp
+├── docs/
+├── documentation/
+├── xv6/
+└── build-clean/
+```
+
+### Central entry point
+
+`src/main.cpp` is the only application entry point. It:
+
+1. creates `QApplication`;
+2. gives the process an application name;
+3. creates `RestaurantWindow`;
+4. shows the main window;
+5. enters the Qt event loop.
+
+### Central integration controller
+
+`src/services/RestaurantController.cpp` coordinates order, dish, bill, and worker state and publishes Qt signals for the GUI. Each module owns its FIFO endpoints and its module-specific queues and synchronization.
+
+The controller is not a module implementation for all features. Terminal, Kitchen, and Billing details remain in their own directories under `src/modules/`.
+
+### Module ownership
+
+#### Order Terminals
+
+The Orders module owns:
+
+- waiting-order capacity and its 10-order semaphore;
+- FCFS/Round Robin selection;
+- FIFO 1 writer queues;
+- terminal scheduling state;
+- terminal order waiting measurements.
+
+#### Kitchen
+
+The Kitchen module owns:
+
+- cooking queue access;
+- three-stove semaphore;
+- SJF/Priority dish scheduling;
+- two POSIX cooking pthreads;
+- per-order chef child processes coordinated with those cooking threads;
+- chef-task queue and cooking mutex.
+
+#### Billing & Delivery
+
+The Billing module owns:
+
+- rider semaphore with capacity two;
+- bill and sales mutex;
+- billing worker thread;
+- detached delivery-tracker thread;
+- First Fit/Best Fit memory-block allocation;
+- bill fragmentation measurements.
+
+## Main Qt interface
+
+The module widgets are owned by their module folders:
+
+- `src/modules/Module1-249588/ui/OrdersPanel.*`
+- `src/modules/Module2-249575/ui/KitchenPanel.*`
+- `src/modules/Module3-249578/ui/DeliveryPanel.*`
+
+The shared application shell in `src/ui/DashboardWindow.cpp` embeds these widgets as tabs and coordinates them through `RestaurantController`.
+
+The Orders screen is a mouse-focused terminal:
+
+- a selectable grid of 20 tables;
+- a searchable menu with category filters;
+- interactive menu cards with visible prices;
+- a live cart with add/remove quantity controls;
+- cook and delivery time controls;
+- scheduling and Kitchen pause/resume controls;
+- bottom-right system notifications for success and validation errors;
+- flat colors and a no-gradient, no-pulse visual style.
+
+The main window contains:
+
+- a live restaurant overview;
+- active order, chef, rider, and sales metrics;
+- an Orders tab for order entry;
+- a Kitchen tab for dish and chef status;
+- a Billing & Delivery tab for bills and riders;
+- an Experiments tab for scheduling and pause measurements;
+- a shared status bar.
+
+Qt GUI updates use signals and slots. Worker pipe reads, child reaping, FIFO reads, cooking work, and delivery work do not block the Qt event loop.
+
+## POSIX process implementation
+
+The project uses real Linux processes.
+
+### `PosixWorkerProcess`
+
+`src/services/PosixWorkerProcess.cpp` creates an anonymous stdin pipe and stdout pipe for every child. It then calls:
+
+```cpp
+fork();
+dup2(...);
+execv(...);
+waitpid(..., WNOHANG);
+```
+
+The worker adapter:
+
+- reads stdout through a dedicated pthread;
+- keeps lines buffered until a newline arrives;
+- reaps children with `waitpid(..., WNOHANG)`;
+- handles `SIGCHLD`;
+- emits Qt started, finished, and error signals;
+- closes all child descriptors after completion.
+
+### Worker executable
+
+`src/worker.cpp` is one executable with three roles:
+
+| Role | Arguments | Output |
+|---|---|---|
+| `terminal` | `terminal` | reads stdin commands and reports `ORDER|...` |
+| `chef` | `chef` | accepts `COOK|dish=...|milliseconds=...` and reports progress and `DONE|...` |
+| `rider` | `rider durationMs orderNumber` | reports `RIDING|...`, `DELIVERED|...`, and sends `SIGUSR1` |
+
+The chef worker also installs `SIGALRM`. The rider worker reports delivery progress and sends `SIGUSR1` to the parent.
+
+## Complete order lifecycle
+
+1. The user enters a table, comma-separated dishes, cook time, and delivery time.
+2. The controller validates the text and reserves one of the 10 waiting-order slots.
+4. A persistent terminal role is started or reused for the table.
+5. The terminal process reports a newline-framed order through its anonymous stdout pipe.
+6. Orders applies FCFS or Round Robin dispatch and writes FIFO 1.
+7. Kitchen receives FIFO 1 and creates queued dish records.
+8. Kitchen schedules individual dishes and acquires one of three stove permits.
+9. A persistent chef child is created for the order; one of two Kitchen pthreads times each dish and signals the child with `SIGALRM` at completion.
+10. The controller processes the child's `DONE|...` event and writes ready dish information through FIFO 2.
+11. Billing receives FIFO 2 and creates a bill only after all dish-ready records arrive.
+12. The bill is calculated from the shared menu catalogue, including 10% tax.
+14. A rider is acquired and a rider process starts.
+15. The rider sends progress and a delivered notification.
+16. The rider reports completion with queued real-time signal data; the controller also verifies its worker output.
+17. Billing releases the allocated bill block and writes `order|PAID|DELIVERED` through FIFO 3.
+18. Orders receives FIFO 3 and releases the waiting-order slot.
+
+## Named FIFO protocols
+
+The three FIFOs are created in `/tmp` with mode `0600`. A non-blocking `O_RDONLY` reader buffers partial reads until a newline is found. An instance lock prevents two application instances from sharing the paths; shutdown unlinks only FIFO inodes created and still owned by that instance.
+
+Each payload is wrapped in `DATA|messageId|payload`. The message ID contains the endpoint, process ID, session UUID, and sequence number. The receiver acknowledges accepted messages with `ACK|sourceEndpoint|messageId`; acknowledgements travel over the existing three-FIFO ring. Unacknowledged messages remain queued and retry until acknowledged or an explicit shutdown failure is reported. Receivers deduplicate message IDs.
+
+### FIFO 1: Orders to Kitchen
+
+Path:
+
+```text
+/tmp/orders_fifo
+```
+
+Format:
+
+```text
+order|table|dishes
+```
+
+Example:
+
+```text
+101|5|Chicken Burger@15,French Fries@8,Margherita Pizza@30
+```
+
+### FIFO 2: Kitchen to Billing
+
+Path:
+
+```text
+/tmp/ready_fifo
+```
+
+Format:
+
+```text
+order|dish|READY|cookingSeconds
+```
+
+Example:
+
+```text
+101|Chicken Burger|READY|30
+```
+
+### FIFO 3: Billing to Orders
+
+Path:
+
+```text
+/tmp/status_fifo
+```
+
+Format:
+
+```text
+order|PAID|DELIVERED
+```
+
+Example:
+
+```text
+101|PAID|DELIVERED
+```
+
+FIFO writes are newline-framed and queued by the module that owns the corresponding output endpoint. Failed writes are surfaced with the affected order ID.
+
+## POSIX synchronization
+
+| Resource | Mechanism | Limit |
+|---|---|---|
+| Waiting active orders | unnamed `sem_t` | 10 |
+| Free stoves | unnamed `sem_t` | 3 |
+| Free riders | unnamed `sem_t` | 2 |
+| Cooking queue | `pthread_mutex_t` | protects queue access |
+| Bill list and sales | `pthread_mutex_t` | protects shared totals |
+| Chef task queue | `pthread_mutex_t` | protects task insertion/removal |
+
+The Kitchen creates two POSIX cooking pthreads. Each coordinates active cooking time and progress with its per-order chef child. Although the stove semaphore has three permits, the two cooking pthreads cap actual simultaneous cooking at two dishes; the third permit cannot increase cooking concurrency without violating the two-thread requirement.
+
+## Scheduling algorithms
+
+### Terminal: FCFS versus Round Robin
+
+The Orders module dispatches actual queued FIFO 1 messages:
+
+- FCFS: jobs run in arrival order;
+- Round Robin: each job advances through one 250 ms service quantum per turn before dispatch.
+
+The experiment graph uses measured queue waiting times from dispatched orders.
+
+### Kitchen: SJF versus Priority
+
+The controller schedules waiting dishes by:
+
+- shortest cooking duration for SJF;
+- highest explicit menu-catalogue priority for Priority.
+
+Ties are resolved by cooking duration, order number, then dish name. The selected policy is recorded with each completed dish's measured turnaround.
+
+### Billing: First Fit versus Best Fit
+
+The billing module maintains fixed memory blocks and allocates a block for each bill:
+
+- First Fit selects the first available block large enough;
+- Best Fit selects the smallest available block large enough.
+
+The experiment records actual allocation waste for the selected policy and subtracts it when that order releases its block.
+
+## Kitchen pause and resume
+
+Pause and Resume are real process-group operations:
+
+1. the controller pauses the Kitchen cooking pthreads and sends `SIGSTOP` to each active chef process group;
+2. paused time is excluded from active cooking duration;
+3. Resume wakes the pthreads and calls `killpg(..., SIGCONT)`;
+4. each dish continues with its remaining active duration, then the Kitchen pthread sends `SIGALRM` to its chef child.
+
+The controller records pause start and duration and includes the pause duration in the experiment snapshot.
+
+## Signals
+
+| Signal | Component | Behavior |
+|---|---|---|
+| `SIGCHLD` | `PosixWorkerProcess` | child termination is observed and reaped with `waitpid()` |
+| `SIGALRM` | Kitchen pthread to chef worker | reports completion of the current dish |
+| `SIGUSR1` | rider to controller | compatibility delivery notification |
+| `SIGRTMIN` | rider to controller | queues delivery completion without standard-signal coalescing |
+| `SIGINT` | controller | starts coordinated shutdown |
+| `SIGSTOP` | chef process group | pauses chefs |
+| `SIGCONT` | chef process group | resumes chefs |
+
+## Shutdown
+
+Normal controller destruction or `SIGINT` does the following:
+
+1. sets the shutdown state;
+2. stops Billing threads;
+3. stops and joins the FIFO writer thread;
+4. stops and joins the FIFO reader thread;
+5. terminates active child processes;
+6. waits briefly for graceful exit;
+7. sends `SIGKILL` if a worker still remains;
+8. removes the three named FIFOs.
+
+The destructor is designed so no child is left running because of normal application exit.
+
+## Building
+
+Install dependencies on Debian/Ubuntu:
+
+```sh
+sudo apt update
+sudo apt install -y cmake build-essential qtbase5-dev
+```
+
+Configure and build from a clean directory:
+
+```sh
+cd  restaurant-system
+cmake -S . -B build-clean -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-clean -j"$(nproc)"
+```
+
+Both binaries are placed in `build-clean/bin`:
+
+- `restaurant_system`
+- `restaurant_worker`
+
+## Running
+
+Run the Qt application with both executable paths present:
+
+```sh
+cd restaurant-system
+build-clean/bin/restaurant_system
+```
+
+For a desktop session that inherits Snap Qt environment variables, a known-safe launch is:
+
+```sh
+env -u LD_LIBRARY_PATH \
+    -u QT_PLUGIN_PATH \
+    QT_QPA_PLATFORM=xcb \
+    build-clean/bin/restaurant_system
+```
+
+Use the offscreen platform for non-desktop smoke testing:
+
+```sh
+QT_QPA_PLATFORM=offscreen build-clean/bin/restaurant_system
+```
+
+## Testing
+
+Run the full CTest suite (3 tests: `restaurant_integration_smoke`, `restaurant_chef_failure_recovery`, `restaurant_fifo_reliability`):
+
+```sh
+ctest --test-dir build-clean --output-on-failure
+```
+
+The integration executable creates ten orders and verifies:
+
+- all expected dishes reach Ready;
+- bills use the expected $12.50-per-dish totals;
+- all orders become paid and Delivered;
+- an order gets a separate chef process PID.
+- the test completes within ten seconds.
+
+Run it directly for verbose process diagnostics:
+
+```sh
+build-clean/bin/restaurant_integration_smoke
+```
+
+## xv6
+
+The intended xv6 tree is `xv6/xv6-public-master/`.
+
+It contains a port of xv6-public with:
+
+- `getforkcount()`;
+- `getschedcount()`;
+- `getsyscount()`;
+- `forkcounttest`;
+- `schedtest`;
+- `syscalltest`.
+
+Build and boot:
+
+```sh
+cd xv6/xv6-public-master
+make
+make qemu-nox
+```
+
+Inside xv6:
+
+```text
+forkcounttest
+schedtest
+syscalltest
+```
+
+## Documentation
+
+- Markdown architecture and testing notes: `docs/`
+- Detailed static website: `documentation/index.html`
+- xv6 guide: `xv6/README.md`
+
+Open the static documentation in a browser:
+
+```sh
+xdg-open documentation/index.html
+```
