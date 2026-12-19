@@ -69,7 +69,8 @@ public:
         writerStarted = true;
         return true;
     }
-     QString enqueueWrite(QByteArray payload)
+
+    QString enqueueWrite(QByteArray payload)
     {
         while (payload.endsWith('\n') || payload.endsWith('\r'))
             payload.chop(1);
@@ -224,7 +225,7 @@ private:
         }
         enqueueControl("ACK|" + source.toUtf8() + "|" + idBytes + "\n");
     }
-
+ //next commit from here
     bool sendFrame(const QByteArray &frame)
     {
         const QByteArray path = outputPath.toLocal8Bit();
@@ -299,7 +300,7 @@ private:
         return nullptr;
     }
 
-        static void *writerMain(void *context)
+    static void *writerMain(void *context)
     {
         auto *endpoint = static_cast<FifoEndpoint *>(context);
         const auto retryDelay = std::chrono::milliseconds(250);

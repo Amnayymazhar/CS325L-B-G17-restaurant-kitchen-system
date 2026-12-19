@@ -101,6 +101,7 @@ private:
     QString statusFifo = "/tmp/status_fifo";
     QHash<QString, QPair<quint64, quint64>> ownedFifoIdentity;
 
+/// khalil comit
     void launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
                       int stoveNumber = 0);
     void queueCookingTask(int order, const QString &dish, int seconds);

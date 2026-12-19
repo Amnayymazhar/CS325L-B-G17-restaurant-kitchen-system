@@ -70,7 +70,115 @@ bool takeChildStatus(pid_t pid, int *status)
     return false;
 }
 }
+//next commit from here
+PosixWorkerProcess::PosixWorkerProcess(QObject *parent) : QObject(parent)
+{
+    installChildSignalHandler();
+    pthread_mutex_init(&outputBufferMutex, nullptr);
+    reapTimer.setInterval(25);
+    connect(&reapTimer, &QTimer::timeout, this, &PosixWorkerProcess::reapIfFinished);
+}
 
+PosixWorkerProcess::~PosixWorkerProcess()
+{
+    if (running) {
+        ::kill(pid, SIGTERM);
+        if (!waitForFinished(300)) {
+            ::kill(pid, SIGKILL);
+            waitForFinished(300);
+        }
+    }
+    closeDescriptors();
+    pthread_mutex_destroy(&outputBufferMutex);
+}
+
+bool PosixWorkerProcess::start(const QString &executable, const QStringList &arguments, pid_t processGroup)
+{
+    if (running || executable.isEmpty())
+        return false;
+
+    int outputDescriptors[2] {-1, -1};
+    int inputDescriptors[2] {-1, -1};
+    if (::pipe2(outputDescriptors, O_CLOEXEC) != 0 || ::pipe2(inputDescriptors, O_CLOEXEC) != 0) {
+        if (outputDescriptors[0] >= 0) {
+            ::close(outputDescriptors[0]);
+            ::close(outputDescriptors[1]);
+        }
+        if (inputDescriptors[0] >= 0) {
+            ::close(inputDescriptors[0]);
+            ::close(inputDescriptors[1]);
+        }
+        emit errorOccurred(QProcess::FailedToStart);
+        return false;
+    }
+
+    const QByteArray executableBytes = executable.toLocal8Bit();
+    std::vector<QByteArray> argumentBytes;
+    argumentBytes.reserve(static_cast<size_t>(arguments.size()) + 1);
+    argumentBytes.push_back(executableBytes);
+    for (const QString &argument : arguments)
+        argumentBytes.push_back(argument.toLocal8Bit());
+
+    std::vector<char *> argv;
+    argv.reserve(argumentBytes.size() + 1);
+    for (QByteArray &argument : argumentBytes)
+        argv.push_back(argument.data());
+    argv.push_back(nullptr);
+
+    const pid_t child = ::fork();
+    if (child < 0) {
+        ::close(outputDescriptors[0]);
+        ::close(outputDescriptors[1]);
+        ::close(inputDescriptors[0]);
+        ::close(inputDescriptors[1]);
+        emit errorOccurred(QProcess::FailedToStart);
+        return false;
+    }
+
+    if (child == 0) {
+        const pid_t group = processGroup == 0 ? 0 : processGroup;
+        if (::setpgid(0, group) != 0)
+            _exit(126);
+        if (::dup2(inputDescriptors[0], STDIN_FILENO) < 0 ||
+            ::dup2(outputDescriptors[1], STDOUT_FILENO) < 0)
+            _exit(126);
+        ::close(outputDescriptors[0]);
+        ::close(outputDescriptors[1]);
+        ::close(inputDescriptors[0]);
+        ::close(inputDescriptors[1]);
+        ::execv(argv[0], argv.data());
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+
+    ::close(outputDescriptors[1]);
+    ::close(inputDescriptors[0]);
+    pid = child;
+    outputFd = outputDescriptors[0];
+    inputFd = inputDescriptors[1];
+    running = true;
+    finishedEmitted = false;
+    waitStatus = 0;
+    stopOutputReader = false;
+    pthread_mutex_lock(&outputBufferMutex);
+    outputBuffer.clear();
+    pthread_mutex_unlock(&outputBufferMutex);
+    outputReaderStarted = pthread_create(&outputReaderThread, nullptr,
+        outputReaderMain, this) == 0;
+    reapTimer.start();
+    ::setpgid(child, processGroup == 0 ? child : processGroup);
+    emit started();
+    return true;
+}
+
+QByteArray PosixWorkerProcess::readAllStandardOutput()
+{
+    QByteArray result;
+    pthread_mutex_lock(&outputBufferMutex);
+    result.swap(outputBuffer);
+    pthread_mutex_unlock(&outputBufferMutex);
+    return result;
+}
+//khalil comit next
 bool PosixWorkerProcess::writeToStandardInput(const QByteArray &data)
 {
     if (!running || inputFd < 0)
@@ -153,3 +261,59 @@ void PosixWorkerProcess::reapIfFinished()
         if (result < 0 && errno == EINTR)
             return;
     }
+
+    waitStatus = status;
+    running = false;
+    reapTimer.stop();
+    readAvailable();
+    closeDescriptors();
+
+    if (finishedEmitted)
+        return;
+    finishedEmitted = true;
+    const bool exitedNormally = result == pid && WIFEXITED(waitStatus);
+    const int exitCode = exitedNormally ? WEXITSTATUS(waitStatus) : -1;
+    emit finished(exitCode, exitedNormally ? QProcess::NormalExit : QProcess::CrashExit);
+}
+
+void PosixWorkerProcess::closeDescriptors()
+{
+    if (outputReaderStarted) {
+        stopOutputReader = true;
+        pthread_join(outputReaderThread, nullptr);
+        outputReaderStarted = false;
+    }
+    if (outputFd >= 0) {
+        ::close(outputFd);
+        outputFd = -1;
+    }
+    if (inputFd >= 0) {
+        ::close(inputFd);
+        inputFd = -1;
+    }
+}
+
+void *PosixWorkerProcess::outputReaderMain(void *context)
+{
+    auto *process = static_cast<PosixWorkerProcess *>(context);
+    char buffer[4096];
+    while (!process->stopOutputReader) {
+        pollfd descriptor {process->outputFd, POLLIN, 0};
+        const int ready = ::poll(&descriptor, 1, 25);
+        if (ready <= 0)
+            continue;
+        for (;;) {
+            const ssize_t count = ::read(process->outputFd, buffer, sizeof(buffer));
+            if (count > 0) {
+                pthread_mutex_lock(&process->outputBufferMutex);
+                process->outputBuffer.append(buffer, static_cast<int>(count));
+                pthread_mutex_unlock(&process->outputBufferMutex);
+                continue;
+            }
+            if (count < 0 && errno == EINTR)
+                continue;
+            break;
+        }
+    }
+    return nullptr;
+}

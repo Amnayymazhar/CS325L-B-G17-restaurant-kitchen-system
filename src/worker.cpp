@@ -43,6 +43,7 @@ void reportProgress(const std::string &prefix, int durationMs, const std::string
     if (!interrupted && timerExpired && !doneMessage.empty())
         std::cout << doneMessage << '\n' << std::flush;
 }
+
 void handleInterrupt(int) { interrupted = 1; }
 
 void handleAlarm(int) { timerExpired = 1; }
@@ -77,6 +78,7 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+// next commit from here
     if (role == "chef") {
         std::string command;
         while (!interrupted && std::getline(std::cin, command)) {
@@ -107,3 +109,22 @@ int main(int argc, char **argv)
         }
         return 0;
     }
+
+    if (role == "rider") {
+        const int durationMs = argc > 2 ? std::max(1, std::stoi(argv[2])) : 1000;
+        const int order = argc > 3 ? std::stoi(argv[3]) : 0;
+        reportProgress("RIDING|order=" + std::to_string(order) + "|", durationMs, {});
+        if (interrupted)
+            return 130;
+        sigval value {};
+        value.sival_int = order;
+        ::sigqueue(::getppid(), SIGUSR1, value);
+        if (::sigqueue(::getppid(), SIGRTMIN, value) != 0)
+            std::cout << "SIGNAL_ERROR|order=" << order << '\n' << std::flush;
+        std::cout << "DELIVERED|order=" << order << '\n' << std::flush;
+        return 0;
+    }
+
+    std::cerr << "Unknown worker role: " << role << '\n';
+    return 2;
+}
