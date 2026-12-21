@@ -9,10 +9,7 @@
 #include <cerrno>
 #include <cstring>
 #include <csignal>
-#include <fcntl.h>
 #include <pthread.h>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -128,7 +125,8 @@ RestaurantController::RestaurantController(QObject *parent)
     if (!QFileInfo::exists(workerPath))
         emit statusMessage("Worker executable is missing beside the app: " + workerPath);
 
-    ipcReady = createFifos();
+    ipcReady = orderTerminalModule.createIpcFifos(
+        [this](const QString &message) { emit statusMessage(message); });
     if (!ipcReady) {
         emit statusMessage("Restaurant IPC is unavailable; another instance may own the FIFO endpoints.");
         return;
@@ -202,7 +200,7 @@ RestaurantController::~RestaurantController()
             }
         }
     }
-    removeFifos();
+    orderTerminalModule.removeIpcFifos();
 }
 
 int RestaurantController::activeOrderCount() const
@@ -970,57 +968,6 @@ ExperimentSnapshot RestaurantController::experimentSnapshot() const
     for (auto it = pauseAverages.cbegin(); it != pauseAverages.cend(); ++it)
         snapshot.pauseCompletion.points.append(QPointF(it.key(), it.value().first / it.value().second));
     return snapshot;
-}
-
-bool RestaurantController::createFifos()
-{
-    fifoLockFd = ::open("/tmp/restaurant_system.instance.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (fifoLockFd < 0 || ::flock(fifoLockFd, LOCK_EX | LOCK_NB) != 0) {
-        if (fifoLockFd >= 0) {
-            ::close(fifoLockFd);
-            fifoLockFd = -1;
-        }
-        emit statusMessage("Cannot acquire the restaurant FIFO instance lock.");
-        return false;
-    }
-
-    const QStringList fifoPaths {ordersFifo, readyFifo, statusFifo};
-    for (const QString &path : fifoPaths) {
-        const QByteArray nativePath = path.toLocal8Bit();
-        const bool created = ::mkfifo(nativePath.constData(), 0600) == 0;
-        if (!created && errno != EEXIST) {
-            emit statusMessage(QString("Cannot create FIFO %1: %2")
-                .arg(path, QString::fromLocal8Bit(strerror(errno))));
-            return false;
-        }
-        struct stat details {};
-        if (::lstat(nativePath.constData(), &details) != 0 || !S_ISFIFO(details.st_mode)) {
-            emit statusMessage(QString("IPC path exists but is not a FIFO: %1").arg(path));
-            return false;
-        }
-        if (created)
-            ownedFifoIdentity.insert(path, qMakePair(
-                static_cast<quint64>(details.st_dev), static_cast<quint64>(details.st_ino)));
-    }
-    return true;
-}
-
-void RestaurantController::removeFifos()
-{
-    for (auto it = ownedFifoIdentity.cbegin(); it != ownedFifoIdentity.cend(); ++it) {
-        const QByteArray path = it.key().toLocal8Bit();
-        struct stat details {};
-        if (::lstat(path.constData(), &details) == 0 && S_ISFIFO(details.st_mode) &&
-            static_cast<quint64>(details.st_dev) == it.value().first &&
-            static_cast<quint64>(details.st_ino) == it.value().second)
-            ::unlink(path.constData());
-    }
-    ownedFifoIdentity.clear();
-    if (fifoLockFd >= 0) {
-        ::flock(fifoLockFd, LOCK_UN);
-        ::close(fifoLockFd);
-        fifoLockFd = -1;
-    }
 }
 
 void RestaurantController::handleKitchenOrder(

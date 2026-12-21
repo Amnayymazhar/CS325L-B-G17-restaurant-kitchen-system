@@ -11,7 +11,7 @@
 <div class="eyebrow">MODULE 01 / AMNA MAZHAR</div><h1>Order Terminals</h1>
 <p class="lead">The Orders module accepts customer information, reserves active-order capacity, starts or reuses terminal processes, and sends every valid order to Kitchen over FIFO 1.</p>
 <div class="page-grid"><div class="main-copy">
-<h2>What the module owns</h2><ul><li>table number, dishes, status, and active waiting measurement;</li><li>the 10-slot active-order semaphore;</li><li>terminal scheduling policy: FCFS or Round Robin;</li><li>the FIFO 1 writer queue and detached writer pthread;</li><li>terminal process associations by table.</li></ul>
+<h2>What the module owns</h2><ul><li>table number, dishes, status, and active waiting measurement;</li><li>the 10-slot active-order semaphore;</li><li>terminal scheduling policy: FCFS or Round Robin;</li><li>creation and ownership-safe cleanup of the named restaurant FIFO paths and instance lock;</li><li>the FIFO 1 writer queue and detached writer pthread;</li><li>terminal process associations and stdin/stdout pipes by table.</li></ul>
 <h2>Order entry</h2><div class="steps">
 <div class="step"><h3>Enter details</h3><p>The user enters table number, a comma-separated dish list, cook duration, and delivery duration.</p></div>
 <div class="step"><h3>Validate</h3><p>The dish list must contain at least one non-empty dish. Active order count must be less than ten.</p></div>

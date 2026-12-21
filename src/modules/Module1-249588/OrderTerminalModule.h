@@ -2,6 +2,7 @@
 
 #include "../../domain/Records.h"
 #include "../../services/FifoEndpoint.h"
+#include <QPair>
 #include <QString>
 #include <pthread.h>
 #include <semaphore.h>
@@ -32,6 +33,8 @@ public:
     void releaseOrder();
     bool startIpc(QObject *context, std::function<void(int)> statusCallback,
                   std::function<void(const QString &)> errorCallback);
+    bool createIpcFifos(std::function<void(const QString &)> errorCallback);
+    void removeIpcFifos();
     void configureTerminalWorkers(QObject *owner, const QString &workerPath,
                                   std::function<void(int, const QString &)> errorCallback);
     bool submitTerminalOrder(int order, int table, const QVector<OrderedDish> &dishes);
@@ -67,6 +70,8 @@ private:
     bool schedulerStarted = false;
     std::atomic_bool stoppingScheduler {false};
     FifoEndpoint fifoEndpoint;
+    int fifoLockFd = -1;
+    QHash<QString, QPair<quint64, quint64>> ownedFifoIdentity;
     QObject *terminalOwner = nullptr;
     QString workerExecutable;
     std::function<void(int, const QString &)> terminalErrorCallback;

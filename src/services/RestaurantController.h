@@ -71,7 +71,6 @@ private:
     bool kitchenPaused = false;
     bool shuttingDown = false;
     bool ipcReady = false;
-    int fifoLockFd = -1;
     QTimer signalPollTimer;
     qint64 pauseStartedAtMs = -1;
     qint64 latestPauseDurationMs = 0;
@@ -96,10 +95,6 @@ private:
     restaurant::modules::OrderTerminalModule orderTerminalModule;
     restaurant::modules::KitchenModule kitchenModule;
     restaurant::modules::BillingDeliveryModule billingModule;
-    QString ordersFifo = "/tmp/orders_fifo";
-    QString readyFifo = "/tmp/ready_fifo";
-    QString statusFifo = "/tmp/status_fifo";
-    QHash<QString, QPair<quint64, quint64>> ownedFifoIdentity;
 
 /// khalil comit
     void launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
@@ -122,8 +117,6 @@ private:
     void publishBills();
     int orderIndex(int number) const;
     int billIndex(int number) const;
-    bool createFifos();
-    void removeFifos();
     void releaseOrderSlot(int order);
     void handleKitchenOrder(int order, int table, const QVector<OrderedDish> &dishes);
     void handleBillingReady(int order, const QString &dish, int cookingSeconds);

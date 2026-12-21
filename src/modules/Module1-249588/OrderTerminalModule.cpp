@@ -4,8 +4,14 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QProcess>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 namespace restaurant::modules {
 
 OrderTerminalModule::OrderTerminalModule()
@@ -19,6 +25,7 @@ OrderTerminalModule::~OrderTerminalModule()
 {
     stopTerminalWorkers();
     stopIpc();
+    removeIpcFifos();
     sem_destroy(&dispatchAvailable);
     pthread_mutex_destroy(&orderQueueMutex);
     sem_destroy(&waitingOrderSlots);
@@ -185,6 +192,64 @@ bool OrderTerminalModule::tryReserveOrder()
 void OrderTerminalModule::releaseOrder()
 {
     sem_post(&waitingOrderSlots);
+}
+
+bool OrderTerminalModule::createIpcFifos(
+    std::function<void(const QString &)> errorCallback)
+{
+    fifoLockFd = ::open("/tmp/restaurant_system.instance.lock",
+                        O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (fifoLockFd < 0 || ::flock(fifoLockFd, LOCK_EX | LOCK_NB) != 0) {
+        if (fifoLockFd >= 0) {
+            ::close(fifoLockFd);
+            fifoLockFd = -1;
+        }
+        if (errorCallback)
+            errorCallback("Cannot acquire the restaurant FIFO instance lock.");
+        return false;
+    }
+
+    const QStringList fifoPaths {
+        "/tmp/orders_fifo", "/tmp/ready_fifo", "/tmp/status_fifo"
+    };
+    for (const QString &path : fifoPaths) {
+        const QByteArray nativePath = path.toLocal8Bit();
+        const bool created = ::mkfifo(nativePath.constData(), 0600) == 0;
+        if (!created && errno != EEXIST) {
+            if (errorCallback)
+                errorCallback(QString("Cannot create FIFO %1: %2")
+                    .arg(path, QString::fromLocal8Bit(strerror(errno))));
+            return false;
+        }
+        struct stat details {};
+        if (::lstat(nativePath.constData(), &details) != 0 || !S_ISFIFO(details.st_mode)) {
+            if (errorCallback)
+                errorCallback(QString("IPC path exists but is not a FIFO: %1").arg(path));
+            return false;
+        }
+        if (created)
+            ownedFifoIdentity.insert(path, qMakePair(
+                static_cast<quint64>(details.st_dev), static_cast<quint64>(details.st_ino)));
+    }
+    return true;
+}
+
+void OrderTerminalModule::removeIpcFifos()
+{
+    for (auto it = ownedFifoIdentity.cbegin(); it != ownedFifoIdentity.cend(); ++it) {
+        const QByteArray path = it.key().toLocal8Bit();
+        struct stat details {};
+        if (::lstat(path.constData(), &details) == 0 && S_ISFIFO(details.st_mode) &&
+            static_cast<quint64>(details.st_dev) == it.value().first &&
+            static_cast<quint64>(details.st_ino) == it.value().second)
+            ::unlink(path.constData());
+    }
+    ownedFifoIdentity.clear();
+    if (fifoLockFd >= 0) {
+        ::flock(fifoLockFd, LOCK_UN);
+        ::close(fifoLockFd);
+        fifoLockFd = -1;
+    }
 }
 
 bool OrderTerminalModule::startIpc(QObject *context, std::function<void(int)> statusCallback,
