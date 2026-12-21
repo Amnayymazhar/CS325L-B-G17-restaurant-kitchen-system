@@ -71,7 +71,7 @@ int main()
     FifoEndpoint kitchen;
     FifoEndpoint billing;
     const bool ordersStarted = orders.start("orders", "/tmp/status_fifo", "/tmp/orders_fifo",
-        ignoreMessage, onError);
+        ignoreMessage, onError, FifoEndpoint::WriterThreadMode::Detached);
     const QString messageId = orders.enqueueWrite("701|3|Fries@8");
     std::this_thread::sleep_for(std::chrono::milliseconds(900));
     const bool retainedWhileReceiverStopped =

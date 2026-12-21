@@ -81,6 +81,7 @@ The Orders module owns:
 - order validation, order records, and order-status transitions;
 - FCFS/Round Robin selection;
 - FIFO 1 writer queues;
+- a detached FIFO 1 writer pthread with coordinated shutdown;
 - terminal scheduling state;
 - terminal order waiting measurements.
 
@@ -344,8 +345,8 @@ Normal controller destruction or `SIGINT` does the following:
 
 1. sets the shutdown state;
 2. stops Billing threads;
-3. stops and joins the FIFO writer thread;
-4. stops and joins the FIFO reader thread;
+3. stops each FIFO writer; it joins joinable writers and waits for the detached Orders writer to exit;
+4. stops and joins each FIFO reader thread;
 5. terminates active child processes;
 6. waits briefly for graceful exit;
 7. sends `SIGKILL` if a worker still remains;

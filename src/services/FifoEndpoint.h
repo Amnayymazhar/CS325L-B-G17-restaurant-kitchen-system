@@ -26,6 +26,7 @@ class FifoEndpoint final
 public:
     using MessageHandler = std::function<bool(const QByteArray &)>;
     using ErrorHandler = std::function<void(const QByteArray &, const QString &)>;
+    enum class WriterThreadMode { Joinable, Detached };
 
     FifoEndpoint() = default;
     FifoEndpoint(const FifoEndpoint &) = delete;
@@ -34,7 +35,8 @@ public:
     ~FifoEndpoint() { stop(); }
 
     bool start(QString endpointName, QString readPath, QString writePath,
-               MessageHandler onMessage, ErrorHandler onError)
+               MessageHandler onMessage, ErrorHandler onError,
+               WriterThreadMode writerThreadMode = WriterThreadMode::Joinable)
     {
         if (readerStarted || writerStarted || endpointName.isEmpty())
             return false;
@@ -46,6 +48,8 @@ public:
         errorHandler = std::move(onError);
         stoppingReader = false;
         stoppingWriter = false;
+        writerDetached = writerThreadMode == WriterThreadMode::Detached;
+        writerExited = false;
         if (pthread_mutex_init(&queueMutex, nullptr) != 0)
             return false;
         if (pthread_cond_init(&queueChanged, nullptr) != 0) {
@@ -59,7 +63,32 @@ public:
             return false;
         }
         readerStarted = true;
-        if (pthread_create(&writerThread, nullptr, writerMain, this) != 0) {
+        pthread_attr_t writerAttributes {};
+        pthread_attr_t *attributes = nullptr;
+        if (writerDetached) {
+            if (pthread_attr_init(&writerAttributes) != 0) {
+                stoppingReader = true;
+                pthread_join(readerThread, nullptr);
+                readerStarted = false;
+                destroySync();
+                return false;
+            }
+            if (pthread_attr_setdetachstate(
+                    &writerAttributes, PTHREAD_CREATE_DETACHED) != 0) {
+                pthread_attr_destroy(&writerAttributes);
+                stoppingReader = true;
+                pthread_join(readerThread, nullptr);
+                readerStarted = false;
+                destroySync();
+                return false;
+            }
+            attributes = &writerAttributes;
+        }
+        const int writerCreateResult =
+            pthread_create(&writerThread, attributes, writerMain, this);
+        if (writerDetached)
+            pthread_attr_destroy(&writerAttributes);
+        if (writerCreateResult != 0) {
             stoppingReader = true;
             pthread_join(readerThread, nullptr);
             readerStarted = false;
@@ -113,9 +142,16 @@ public:
             stoppingWriter = true;
             pthread_mutex_lock(&queueMutex);
             pthread_cond_broadcast(&queueChanged);
-            pthread_mutex_unlock(&queueMutex);
-            pthread_join(writerThread, nullptr);
+            if (writerDetached) {
+                while (!writerExited)
+                    pthread_cond_wait(&queueChanged, &queueMutex);
+                pthread_mutex_unlock(&queueMutex);
+            } else {
+                pthread_mutex_unlock(&queueMutex);
+                pthread_join(writerThread, nullptr);
+            }
             writerStarted = false;
+            writerDetached = false;
         }
         destroySync();
     }
@@ -150,6 +186,8 @@ private:
     std::atomic_bool stoppingWriter {false};
     bool readerStarted = false;
     bool writerStarted = false;
+    bool writerDetached = false;
+    bool writerExited = false;
     bool syncInitialized = false;
     quint64 nextMessageId = 0;
 
@@ -318,6 +356,10 @@ private:
                     pthread_mutex_unlock(&endpoint->queueMutex);
                     for (const QByteArray &payload : failures)
                         endpoint->reportError(payload, "FIFO delivery stopped before acknowledgement.");
+                    pthread_mutex_lock(&endpoint->queueMutex);
+                    endpoint->writerExited = true;
+                    pthread_cond_broadcast(&endpoint->queueChanged);
+                    pthread_mutex_unlock(&endpoint->queueMutex);
                     return nullptr;
                 }
                 if (!endpoint->outbound.isEmpty()) {

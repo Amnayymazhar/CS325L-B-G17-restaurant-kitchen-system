@@ -99,7 +99,7 @@ bool OrderTerminalModule::startIpc(QObject *context, std::function<void(int)> st
                 if (errorCallback)
                     errorCallback(message);
             }, Qt::QueuedConnection);
-        }))
+        }, FifoEndpoint::WriterThreadMode::Detached))
         return false;
     stoppingScheduler = false;
     schedulerStarted = pthread_create(&schedulerThread, nullptr, schedulerMain, this) == 0;
