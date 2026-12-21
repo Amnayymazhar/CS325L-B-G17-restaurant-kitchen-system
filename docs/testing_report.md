@@ -1,231 +1,73 @@
-# Restaurant Kitchen System Testing Report
+# Test Coverage and Validation
 
-## Test scope
+## Current validation status
 
-This report documents verification performed on the current project state. It describes real build, process, lifecycle, integration, and xv6 tests rather than source-only inspection.
+The current review verified source organization, CMake target membership, and
+the end-to-end Billing/Delivery call paths by inspection. It did not complete
+a build or execute tests: CMake, CTest, and C++ compilers are unavailable in the
+Windows shell, and the WSL toolchain probe did not return. Do not treat the
+test coverage descriptions below as a passing test result.
 
-## Build verification
-
-### Result: PASS
-
-A clean build directory named `build-clean` was used.
-
-Commands:
+The application depends on Linux/POSIX APIs. On a Linux environment with Qt 5
+Widgets, CMake, and a C++17 compiler installed, run:
 
 ```sh
 cmake -S . -B build-clean -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-clean -j"$(nproc)"
-```
-
-Verified results:
-
-- CMake found Qt 5 Widgets.
-- CMake found POSIX Threads.
-- C++17 was configured.
-- Qt `AUTOMOC` generated the required metadata.
-- `restaurant_system` linked successfully.
-- `restaurant_worker` linked successfully.
-- `restaurant_integration_smoke` linked successfully.
-- No source compilation or linker error remained.
-
-## Qt startup verification
-
-### Result: PASS
-
-Command:
-
-```sh
-QT_QPA_PLATFORM=offscreen build-clean/bin/restaurant_system
-```
-
-The application created and initialized `QApplication` and `RestaurantWindow`. The smoke process exited after the timeout because it was launched intentionally for a fixed-duration startup check.
-
-This verifies Qt initialization and executable startup, but it does not replace the interactive GUI test described below.
-
-## Integration smoke test
-
-### Result: PASS
-
-CTest command:
-
-```sh
 ctest --test-dir build-clean --output-on-failure
 ```
 
-CTest result:
+The CMake configuration currently defines four CTest cases.
 
-```text
-1/1 tests passed, 0 tests failed
-Total Test time: approximately 2.43 seconds
-```
+## Application integration
 
-The exact test executable is `build-clean/bin/restaurant_integration_smoke`.
+`restaurant_integration_smoke` exercises the Orders → Kitchen → Billing →
+Delivery → Orders workflow with seven single-dish orders. Its checks include:
 
-### Workload
+- invalid menu input is rejected;
+- each expected dish reaches Ready and is not cooked twice;
+- bill totals match the menu catalogue, including tax;
+- delivered bills are paid, and the order records receive Delivered status;
+- each order has a distinct Chef process;
+- measured cooking durations and stove assignments are valid;
+- the Kitchen pause prevents dishes from finishing until resumed.
 
-The test creates ten orders with the following dish counts:
+The test uses the real worker executable and FIFO endpoints; it has a 360-second
+CTest timeout.
 
-| Order | Dish count |
-|---:|---:|
-| 1 | 4 |
-| 2 | 2 |
-| 3 | 2 |
-| 4 | 2 |
-| 5 | 1 |
-| 6 | 1 |
-| 7 | 2 |
-| 8 | 1 |
-| 9 | 2 |
-| 10 | 1 |
+## Failure recovery
 
-Every order has a one-second simulated cooking duration and a one-second delivery duration.
+`restaurant_chef_failure_recovery` kills an active Chef process and checks that
+the failed dish is recorded, unaffected dishes can finish, another order can
+recover, a competing application instance is rejected, and FIFO cleanup
+preserves pre-existing FIFOs and unrelated files.
 
-### Assertions
+## FIFO reliability
 
-The test verifies:
+`restaurant_fifo_reliability` checks that an unacknowledged message remains
+queued while its receiver is unavailable, is delivered after receiver
+recovery, is acknowledged and deduplicated, and reports a pending-message
+failure when the endpoint stops.
 
-1. all ten orders receive their expected number of dish records;
-2. all dishes for every order reach `Ready`;
-3. each order receives a separate chef process for the order;
-4. bills use the correct `$12.50` per-dish total;
-5. every bill reaches `Paid` and `Delivered`;
-6. the test finishes within ten seconds.
+The application FIFO protocols are:
 
-## POSIX process verification
-
-### Result: PASS
-
-The integration test uses real child process creation. `PosixWorkerProcess` creates stdin and stdout pipes, calls `fork()`, calls `dup2()` in the child, and calls `execv()` for `restaurant_worker`.
-
-The test observed chef PIDs in the Kitchen records and verified that Order 1 used its own process behavior.
-
-### Child cleanup
-
-The POSIX process adapter uses `waitpid(..., WNOHANG)` and tracks `SIGCHLD`. Normal controller destruction:
-
-- terminates active children;
-- waits up to 300 ms;
-- sends `SIGKILL` if needed;
-- waits again;
-- closes pipe descriptors;
-- removes FIFO paths.
-
-After verification, no `restaurant_system`, `restaurant_worker`, or `restaurant_integration_smoke` process remained.
-
-## FIFO verification
-
-### Result: PASS
-
-The application creates and uses:
-
-| Path | Direction | Verified format |
+| FIFO | Direction | Payload |
 |---|---|---|
 | `/tmp/orders_fifo` | Orders → Kitchen | `order\|table\|dishes` |
 | `/tmp/ready_fifo` | Kitchen → Billing | `order\|dish\|READY\|cookingSeconds` |
 | `/tmp/status_fifo` | Billing → Orders | `order\|PAID\|DELIVERED` |
 
-The reader thread:
+`FifoEndpoint` wraps payloads in acknowledged, deduplicated frames and retries
+unacknowledged messages. The FIFO reliability test covers that shared transport
+helper; the integration test covers the module-to-module workflow.
 
-- opens the module's input FIFO in non-blocking read-only mode;
-- polls the input FIFO;
-- buffers partial reads;
-- splits complete lines on newline;
-- dispatches complete messages to the Qt thread through `QMetaObject::invokeMethod`;
-- remains joined and stopped during shutdown.
+## Kitchen scheduling
 
-Each payload is carried in a `DATA|messageId|payload` frame and acknowledged with `ACK|sourceEndpoint|messageId`. Message IDs include a session UUID and sequence number. Unacknowledged payloads remain pending and retry without a fixed retry limit; duplicate IDs are delivered to the module callback once. On shutdown, unacknowledged payloads are reported as failures. The FIFO reliability regression stops Kitchen reception, checks that the message remains pending, starts Kitchen and Billing, then verifies delivery, acknowledgement, and duplicate suppression.
+`restaurant_kitchen_scheduler` checks SJF and Priority selection and verifies
+that a second dish from an already-active order is not selected prematurely.
 
-The application holds an exclusive instance lock while it owns the three paths. Cleanup removes only FIFOs created by that instance whose device and inode still match; a sentinel-file regression verifies unrelated files remain untouched.
+## xv6
 
-## Thread and synchronization verification
-
-### Result: PASS
-
-Verified resource implementation:
-
-- 10-slot unnamed semaphore for active orders;
-- 3-slot unnamed semaphore for free stoves;
-- 2-slot unnamed semaphore for free riders;
-- mutex-protected Kitchen cooking queue;
-- mutex-protected Billing bills and sales;
-- mutex-protected chef-task queue;
-- two Kitchen chef pthreads;
-- at most two concurrent cooking tasks despite three available stove permits, preserving the two-thread requirement;
-- custom-stack pthread attribute for the second Kitchen chef thread;
-- Billing worker pthread;
-- detached Billing delivery-tracker pthread;
-- POSIX FIFO writer thread.
-
-No active FIFO-reader or worker thread remains after normal shutdown.
-
-## Pause and resume verification
-
-### Result: IMPLEMENTED; interactive confirmation pending
-
-The implementation puts chef processes into process groups and calls:
-
-```cpp
-killpg(pid, SIGSTOP);
-killpg(pid, SIGCONT);
-```
-
-This makes the underlying chef processes stop and continue. It is not only a GUI flag.
-
-Interactive verification should confirm:
-
-1. chef progress freezes after Pause;
-2. process state changes to stopped;
-3. progress continues after Resume;
-4. no duplicated dish completion occurs.
-
-## xv6 verification
-
-### Result: PASS
-
-The xv6-public source tree was built and booted with QEMU:
-
-```sh
-cd xv6/xv6-public-master
-make
-make qemu-nox
-```
-
-Inside xv6, these programs were run:
-
-```text
-forkcounttest
-schedtest
-syscalltest
-```
-
-Captured output:
-
-```text
-forkcount before fork: 2
-child forkcount: 3
-parent forkcount: 3
-schedcount start: 9
-schedcount after sleep: 15
-pid=6 syscallcount=5
-```
-
-### Counter semantics
-
-#### `getforkcount`
-
-- the counter belongs to each process;
-- `fork()` increments the successful parent's counter;
-- the child copies the parent's resulting counter;
-- the child and parent start later operations from their own counter values.
-
-#### `getschedcount`
-
-- the scheduler increments `p->schedcount` immediately before `swtch()` switches to the selected process;
-- the value is process-specific;
-- repeated scheduling selections increase it.
-
-#### `getsyscount`
-
-- valid system-call dispatch increments `curproc->syscount`;
-- unknown system calls do not increment it;
-- the test reports the count after `getpid()` and `uptime()` calls.
+The separate xv6 source tree is `xv6-riscv/`. Its build and custom syscall tests
+were not rerun as part of this application/Billing review. No xv6 source files
+were changed.

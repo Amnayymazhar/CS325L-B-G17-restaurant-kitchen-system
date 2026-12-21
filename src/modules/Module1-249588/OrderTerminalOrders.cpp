@@ -55,7 +55,8 @@ OrderTerminalModule::OrderSubmission OrderTerminalModule::createOrder(
     if (!tryReserveOrder()) {
         submission.dishes.clear();
         submission.error =
-            "The active order queue is full (10 orders). Try again when a delivery completes.";
+            "The terminal queue is full (10 orders awaiting Kitchen acceptance). "
+            "Try again when an order reaches the Kitchen.";
         return submission;
     }
 
