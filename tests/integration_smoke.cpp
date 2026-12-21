@@ -24,7 +24,7 @@ int main(int argc, char **argv)
     const QVector<int> expectedCookSeconds {30, 15, 8, 4, 5, 10, 25};
     QVector<double> expectedTotals(expectedDishCounts.size(), 0.0);
     for (int order = 0; order < smokeOrders.size(); ++order) {
-        restaurant::domain::menuTotal(smokeOrders[order].split(',', Qt::SkipEmptyParts),
+        restaurant::domain::menuTotal(smokeOrders[order].split(',', QString::SkipEmptyParts),
                                      &expectedTotals[order]);
     }
     QVector<bool> allDishesSeenReady(expectedDishCounts.size() + 1, false);

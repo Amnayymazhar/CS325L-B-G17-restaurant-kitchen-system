@@ -122,7 +122,7 @@ void OrderTerminalModule::consumeTerminalOutput(PosixWorkerProcess *process)
             else if (field.startsWith("table="))
                 table = field.mid(6).toInt();
             else if (field.startsWith("dishes=")) {
-                for (const QString &encoded : field.mid(7).split(',', Qt::SkipEmptyParts)) {
+                for (const QString &encoded : field.mid(7).split(',', QString::SkipEmptyParts)) {
                     const int separator = encoded.lastIndexOf('@');
                     bool validDuration = false;
                     const int duration = separator >= 0

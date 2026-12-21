@@ -50,7 +50,7 @@ void handleApplicationSignalInfo(int signalNumber, siginfo_t *signalInfo, void *
 QStringList parseDishes(const QString &text)
 {
     QStringList dishes;
-    for (QString dish : text.split(',', Qt::SkipEmptyParts)) {
+    for (QString dish : text.split(',', QString::SkipEmptyParts)) {
         dish = dish.trimmed();
         dish.replace('|', ' ');
         dish.replace('\n', ' ');
