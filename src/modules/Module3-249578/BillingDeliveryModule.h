@@ -104,6 +104,7 @@ private:
     bool stoppingBillingThread = false;
     pthread_t deliveryTrackerThread {};
     bool deliveryTrackerStarted = false;
+    sem_t availableRiders {};
     sem_t deliveryNotifications {};
     sem_t deliveryTrackerStopped {};
     std::atomic_bool stoppingDeliveryTracker {false};
