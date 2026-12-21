@@ -33,6 +33,8 @@ add_executable(restaurant_system
     src/modules/Module1-249588/OrderTerminalIpc.cpp
     src/modules/Module2-249575/KitchenModule.h
     src/modules/Module2-249575/KitchenModule.cpp
+    src/modules/Module2-249575/KitchenCooking.cpp
+    src/modules/Module2-249575/KitchenIpc.cpp
     src/modules/Module3-249578/BillingDeliveryModule.h
     src/modules/Module3-249578/BillingDeliveryModule.cpp
     src/modules/Module1-249588/ui/OrdersPanel.h
@@ -71,6 +73,8 @@ if(BUILD_TESTING)
         src/modules/Module1-249588/OrderTerminalIpc.cpp
         src/modules/Module2-249575/KitchenModule.h
         src/modules/Module2-249575/KitchenModule.cpp
+        src/modules/Module2-249575/KitchenCooking.cpp
+        src/modules/Module2-249575/KitchenIpc.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
@@ -96,6 +100,8 @@ if(BUILD_TESTING)
         src/modules/Module1-249588/OrderTerminalIpc.cpp
         src/modules/Module2-249575/KitchenModule.h
         src/modules/Module2-249575/KitchenModule.cpp
+        src/modules/Module2-249575/KitchenCooking.cpp
+        src/modules/Module2-249575/KitchenIpc.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )

@@ -93,12 +93,13 @@ Its implementation is divided by responsibility: `OrderTerminalModule.cpp` handl
 
 The Kitchen module owns:
 
-- cooking queue access;
+- cooking task queue and cooking mutex;
 - three-stove semaphore;
-- SJF/Priority dish scheduling;
 - two POSIX cooking pthreads;
-- per-order chef child processes coordinated with those cooking threads;
-- chef-task queue and cooking mutex.
+- pause/resume and cooking-task cancellation;
+- FIFO 1 reads and FIFO 2 writes.
+
+Its implementation is divided by responsibility: `KitchenModule.cpp` handles setup, stove resources, and task queuing; `KitchenCooking.cpp` handles cooking threads and pause/cancel behavior; `KitchenIpc.cpp` handles the Kitchen FIFO endpoint. The controller still coordinates dish records, SJF/Priority dispatch, and Chef child processes; those are outside this first part.
 
 #### Billing & Delivery
 
