@@ -5,6 +5,8 @@
 #include <chrono>
 #include <ctime>
 #include <utility>
+#include <csignal>
+#include <unistd.h>
 
 namespace restaurant::modules {
 
@@ -66,6 +68,10 @@ void KitchenModule::setPaused(bool value)
     paused = value;
     pthread_cond_broadcast(&pauseChanged);
     pthread_mutex_unlock(&pauseMutex);
+    if (chefProcessGroup > 0)
+        ::killpg(chefProcessGroup, value ? SIGSTOP : SIGCONT);
+    if (!value)
+        schedule();
 }
 
 void KitchenModule::cancelCookingTask(const std::shared_ptr<std::atomic_bool> &cancelled)

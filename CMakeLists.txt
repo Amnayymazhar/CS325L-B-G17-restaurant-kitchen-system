@@ -36,6 +36,7 @@ add_executable(restaurant_system
     src/modules/Module2-249575/KitchenCooking.cpp
     src/modules/Module2-249575/KitchenIpc.cpp
     src/modules/Module2-249575/KitchenScheduling.cpp
+    src/modules/Module2-249575/KitchenWorkers.cpp
     src/modules/Module3-249578/BillingDeliveryModule.h
     src/modules/Module3-249578/BillingDeliveryModule.cpp
     src/modules/Module1-249588/ui/OrdersPanel.h
@@ -77,6 +78,7 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenCooking.cpp
         src/modules/Module2-249575/KitchenIpc.cpp
         src/modules/Module2-249575/KitchenScheduling.cpp
+        src/modules/Module2-249575/KitchenWorkers.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
@@ -105,6 +107,7 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenCooking.cpp
         src/modules/Module2-249575/KitchenIpc.cpp
         src/modules/Module2-249575/KitchenScheduling.cpp
+        src/modules/Module2-249575/KitchenWorkers.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
@@ -132,6 +135,9 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenCooking.cpp
         src/modules/Module2-249575/KitchenIpc.cpp
         src/modules/Module2-249575/KitchenScheduling.cpp
+        src/modules/Module2-249575/KitchenWorkers.cpp
+        src/services/PosixWorkerProcess.h
+        src/services/PosixWorkerProcess.cpp
     )
     set_target_properties(restaurant_kitchen_scheduler PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

@@ -5,8 +5,10 @@
 
 namespace restaurant::modules {
 
-KitchenModule::KitchenModule()
+KitchenModule::KitchenModule(QObject *parent)
+    : QObject(parent)
 {
+    clock.start();
     sem_init(&availableStoves, 0, 3);
     pthread_mutex_init(&stoveMutex, nullptr);
     pthread_mutex_init(&waitingDishesMutex, nullptr);
@@ -31,6 +33,7 @@ KitchenModule::KitchenModule()
 
 KitchenModule::~KitchenModule()
 {
+    stopWorkers();
     pthread_mutex_lock(&chefTasksMutex);
     stoppingThreads = true;
     pthread_mutex_unlock(&chefTasksMutex);
@@ -58,6 +61,16 @@ void KitchenModule::setScheduling(DishScheduling value)
 KitchenModule::DishScheduling KitchenModule::scheduling() const
 {
     return algorithm;
+}
+
+void KitchenModule::setCallbacks(Callbacks value)
+{
+    callbacks = std::move(value);
+}
+
+void KitchenModule::configureWorkers(const QString &executablePath)
+{
+    workerExecutable = executablePath;
 }
 
 int KitchenModule::maxStoves() const

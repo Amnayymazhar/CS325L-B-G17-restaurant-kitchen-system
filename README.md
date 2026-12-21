@@ -96,11 +96,13 @@ The Kitchen module owns:
 - cooking task queue and cooking mutex;
 - three-stove semaphore;
 - SJF/Priority pending-dish selection;
+- queued and active dish records, progress, and cooking measurements;
+- Chef worker process lifecycle, failure recovery, and stove assignment;
 - two POSIX cooking pthreads;
 - pause/resume and cooking-task cancellation;
 - FIFO 1 reads and FIFO 2 writes.
 
-Its implementation is divided by responsibility: `KitchenModule.cpp` handles setup, stove resources, and cooking-task queuing; `KitchenCooking.cpp` handles cooking threads and pause/cancel behavior; `KitchenScheduling.cpp` owns the pending-dish queue and SJF/Priority selection; `KitchenIpc.cpp` handles the Kitchen FIFO endpoint. The controller still coordinates dish records and Chef child processes.
+Its implementation is divided by responsibility: `KitchenModule.cpp` handles setup and stove resources; `KitchenCooking.cpp` handles cooking threads and pause/cancel behavior; `KitchenScheduling.cpp` owns dish records, the pending queue, and SJF/Priority selection; `KitchenWorkers.cpp` owns Chef child processes, cooking progress, and failure recovery; `KitchenIpc.cpp` handles the Kitchen FIFO endpoint. The controller coordinates handoffs to Orders and Billing.
 
 #### Billing & Delivery
 
@@ -191,8 +193,8 @@ The chef worker also installs `SIGALRM`. The rider worker reports delivery progr
 6. Orders applies FCFS or Round Robin dispatch and writes FIFO 1.
 7. Kitchen receives FIFO 1 and creates queued dish records.
 8. Kitchen schedules individual dishes and acquires one of three stove permits.
-9. A persistent chef child is created for the order; one of two Kitchen pthreads times each dish and signals the child with `SIGALRM` at completion.
-10. The controller processes the child's `DONE|...` event and writes ready dish information through FIFO 2.
+9. Kitchen creates or reuses a chef child for the order; one of two Kitchen pthreads times each dish and signals the child with `SIGALRM` at completion.
+10. Kitchen processes the child's `DONE|...` event, updates its dish record, and writes ready dish information through FIFO 2.
 11. Billing receives FIFO 2 and creates a bill only after all dish-ready records arrive.
 12. The bill is calculated from the shared menu catalogue, including 10% tax.
 14. A rider is acquired and a rider process starts.

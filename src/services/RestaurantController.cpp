@@ -2,18 +2,13 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
-#include <QMetaObject>
 #include <QMap>
 #include <QRegularExpression>
-#include <algorithm>
-#include <cerrno>
-#include <cstring>
 #include <csignal>
 #include <pthread.h>
 #include <unistd.h>
 
 namespace {
-constexpr int kMaxChefs = 2;
 constexpr int kMaxRiders = 2;
 constexpr int kMillisecondsPerRealSecond = 1000;
 const bool reliableDeliverySignalBlocked = [] {
@@ -106,6 +101,36 @@ RestaurantController::RestaurantController(QObject *parent)
     signalPollTimer.start();
     billingModule.startBillingThread(this);
     billingModule.startDetachedDeliveryTracker(this, [this] { dispatchRiders(); });
+    kitchenModule.configureWorkers(workerPath);
+    kitchenModule.setCallbacks({
+        [this](const DishList &dishes) {
+            if (!shuttingDown)
+                emit kitchenChanged(dishes);
+        },
+        [this](int order) {
+            if (shuttingDown)
+                return;
+            orderTerminalModule.markCookingStarted(order, clock.elapsed());
+            updateOrder(order, "Cooking");
+        },
+        [this](int order, const QString &status) {
+            if (!shuttingDown)
+                updateOrder(order, status);
+        },
+        [this](const QString &message) {
+            if (!shuttingDown)
+                emit statusMessage(message);
+        },
+        [this](qint64 turnaroundMs, bool priority) {
+            if (shuttingDown)
+                return;
+            if (priority)
+                priorityActualTurnaroundMs.append(turnaroundMs);
+            else
+                sjfActualTurnaroundMs.append(turnaroundMs);
+            publishExperiments();
+        }
+    });
     if (!QFileInfo::exists(workerPath))
         emit statusMessage("Worker executable is missing beside the app: " + workerPath);
 
@@ -164,6 +189,7 @@ RestaurantController::~RestaurantController()
     shuttingDown = true;
     billingModule.stopThreads();
     billingModule.stopIpc();
+    kitchenModule.stopWorkers();
     kitchenModule.stopIpc();
     orderTerminalModule.stopTerminalWorkers();
     orderTerminalModule.stopIpc();
@@ -209,7 +235,7 @@ void RestaurantController::setDishScheduling(const QString &algorithm)
     kitchenModule.setScheduling(algorithm == "Priority"
         ? restaurant::modules::KitchenModule::DishScheduling::Priority
         : restaurant::modules::KitchenModule::DishScheduling::SJF);
-    scheduleChefs();
+    kitchenModule.schedule();
 }
 
 void RestaurantController::setTerminalScheduling(const QString &algorithm)
@@ -242,161 +268,99 @@ void RestaurantController::setKitchenPaused(bool paused)
         pauseIntervals.append(qMakePair(pauseStartedAtMs, clock.elapsed()));
         pauseStartedAtMs = -1;
     }
-    if (chefProcessGroup > 0)
-        ::killpg(chefProcessGroup, paused ? SIGSTOP : SIGCONT);
-    if (!paused)
-        scheduleChefs();
     emit statusMessage(paused ? "Kitchen paused — active chefs are held." : "Kitchen resumed.");
     publishExperiments();
 }
 
-void RestaurantController::launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
-                                        int stoveNumber)
+void RestaurantController::launchRiderWorker(int order, int seconds)
 {
     if (!QFileInfo::exists(workerPath)) {
-                                            if (role == WorkerRole::Chef) {
-            kitchenModule.releaseStove(stoveNumber);
-            activeChefs = qMax(0, activeChefs - 1);
-            cookingOrders.remove(order);
-            for (DishRecord &record : kitchenDishes) {
-                                                    if (record.order == order && record.name == dish &&
-                                                        record.status != "Ready") {
-                                                        record.status = "Cooking failed";
-                    record.stoveNumber = 0;
-                }
-            }
-                                                updateOrder(order, "Kitchen worker unavailable");
-            publishKitchen();
-        } else {
-            billingModule.releaseRider();
+        activeRiders = qMax(0, activeRiders - 1);
+        billingModule.releaseRider();
+        const int index = billIndex(order);
+        if (index >= 0 && bills[index].status != "Delivered") {
+            bills[index].status = "Delivery failed";
+            updateOrder(order, "Delivery failed");
+            publishBills();
+            billingModule.releaseBillBlock(order);
         }
+        billingModule.notifyDeliveryAvailable();
         emit statusMessage("Cannot start worker: " + workerPath);
         return;
     }
 
     auto *process = new PosixWorkerProcess(this);
-    WorkerInfo info{role, order, dish, seconds, stoveNumber};
+    WorkerInfo info{order};
     workers.insert(process, info);
     outputBuffers.insert(process, {});
-
-    QStringList arguments;
-    pid_t processGroup = 0;
-    switch (role) {
-    case WorkerRole::Chef:
-        arguments << "chef";
-        processGroup = chefProcessGroup > 0 ? chefProcessGroup : 0;
-        break;
-    case WorkerRole::Rider:
-        arguments << "rider" << QString::number(seconds * kMillisecondsPerRealSecond) << QString::number(order);
-        break;
-    }
 
     connect(process, &PosixWorkerProcess::readyReadStandardOutput, this, [this, process] {
         consumeOutput(process);
     });
-    connect(process, &PosixWorkerProcess::started, this, [this, process, role, order, dish] {
-        if (role == WorkerRole::Rider) {
-            riderOrderByPid.insert(process->processId(), order);
-            return;
-        }
-        if (role != WorkerRole::Chef)
-            return;
-        for (DishRecord &record : kitchenDishes) {
-            if (record.order == order && record.name == dish &&
-                record.status == "Starting chef") {
-                record.processId = process->processId();
-            }
-        }
-        publishKitchen();
+    connect(process, &PosixWorkerProcess::started, this, [this, process, order] {
+        riderOrderByPid.insert(process->processId(), order);
     });
     connect(process, &PosixWorkerProcess::finished, this,
             [this, process](int exitCode, QProcess::ExitStatus exitStatus) {
         consumeOutput(process);
-        const WorkerInfo info = workers.take(process);
+        const WorkerInfo worker = workers.take(process);
         outputBuffers.remove(process);
-        if (info.role == WorkerRole::Chef) {
-            if (exitStatus != QProcess::NormalExit || exitCode != 0 || !info.dish.isEmpty())
-                handleChefFailure(process, info);
-            else {
-                chefByOrder.remove(info.order);
-                if (chefByOrder.isEmpty())
-                    chefProcessGroup = -1;
-                chefStartedAt.remove(info.order);
-            }
-            scheduleChefs();
-        } else if (info.role == WorkerRole::Rider) {
-            activeRiders = qMax(0, activeRiders - 1);
-            billingModule.releaseRider();
-            const int index = billIndex(info.order);
-            if (exitStatus == QProcess::NormalExit && exitCode == 0 &&
-                riderOutputCompleted.contains(info.order)) {
-                completeRiderDelivery(info.order);
-                riderOutputCompleted.remove(info.order);
-            }
-            if ((exitStatus != QProcess::NormalExit || exitCode != 0) && index >= 0 &&
-                bills[index].status != "Delivered") {
-                bills[index].status = "Delivery failed";
-                updateOrder(info.order, "Delivery failed");
-                publishBills();
-                riderOutputCompleted.remove(info.order);
-                billingModule.releaseBillBlock(info.order);
-            }
-            if (exitStatus != QProcess::NormalExit || exitCode != 0) {
-                for (auto it = riderOrderByPid.begin(); it != riderOrderByPid.end();) {
-                    if (it.value() == info.order)
-                        it = riderOrderByPid.erase(it);
-                    else
-                        ++it;
-                }
-            }
-            billingModule.notifyDeliveryAvailable();
+        activeRiders = qMax(0, activeRiders - 1);
+        billingModule.releaseRider();
+        const int index = billIndex(worker.order);
+        if (exitStatus == QProcess::NormalExit && exitCode == 0 &&
+            riderOutputCompleted.contains(worker.order)) {
+            completeRiderDelivery(worker.order);
+            riderOutputCompleted.remove(worker.order);
         }
+        if ((exitStatus != QProcess::NormalExit || exitCode != 0) && index >= 0 &&
+            bills[index].status != "Delivered") {
+            bills[index].status = "Delivery failed";
+            updateOrder(worker.order, "Delivery failed");
+            publishBills();
+            riderOutputCompleted.remove(worker.order);
+            billingModule.releaseBillBlock(worker.order);
+        }
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            for (auto it = riderOrderByPid.begin(); it != riderOrderByPid.end();) {
+                if (it.value() == worker.order)
+                    it = riderOrderByPid.erase(it);
+                else
+                    ++it;
+            }
+        }
+        billingModule.notifyDeliveryAvailable();
         process->deleteLater();
     });
     connect(process, &PosixWorkerProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart || !workers.contains(process))
             return;
-        const WorkerInfo info = workers.take(process);
+        const WorkerInfo worker = workers.take(process);
         outputBuffers.remove(process);
-        if (info.role == WorkerRole::Chef) {
-            handleChefFailure(process, info);
-            scheduleChefs();
-        } else if (info.role == WorkerRole::Rider) {
-            activeRiders = qMax(0, activeRiders - 1);
-            billingModule.releaseRider();
-            for (auto it = riderOrderByPid.begin(); it != riderOrderByPid.end();) {
-                if (it.value() == info.order)
-                    it = riderOrderByPid.erase(it);
-                else
-                    ++it;
-            }
-            const int index = billIndex(info.order);
-            if (index >= 0 && bills[index].status != "Delivered") {
-                bills[index].status = "Delivery failed";
-                updateOrder(info.order, "Delivery failed");
-                publishBills();
-                billingModule.releaseBillBlock(info.order);
-            }
-            billingModule.notifyDeliveryAvailable();
+        activeRiders = qMax(0, activeRiders - 1);
+        billingModule.releaseRider();
+        for (auto it = riderOrderByPid.begin(); it != riderOrderByPid.end();) {
+            if (it.value() == worker.order)
+                it = riderOrderByPid.erase(it);
+            else
+                ++it;
         }
+        const int index = billIndex(worker.order);
+        if (index >= 0 && bills[index].status != "Delivered") {
+            bills[index].status = "Delivery failed";
+            updateOrder(worker.order, "Delivery failed");
+            publishBills();
+            billingModule.releaseBillBlock(worker.order);
+        }
+        billingModule.notifyDeliveryAvailable();
         process->deleteLater();
     });
-    if (!process->start(workerPath, arguments, processGroup))
-        return;
-    if (role == WorkerRole::Chef) {
-        if (chefProcessGroup <= 0)
-            chefProcessGroup = static_cast<pid_t>(process->processId());
-        chefByOrder.insert(order, process);
-        if (kitchenPaused)
-            ::killpg(chefProcessGroup, SIGSTOP);
-        chefStartedAt.insert(order, clock.elapsed());
-        emit statusMessage(QString("Chef started for order #%1 — cooking %2.").arg(order).arg(dish));
-        if (!process->writeToStandardInput(
-                QString("COOK|dish=%1|milliseconds=%2\n").arg(dish).arg(seconds * kMillisecondsPerRealSecond).toUtf8()))
-            process->terminate();
-        else
-            queueCookingTask(order, dish, seconds);
-    }
+    const QStringList arguments {
+        "rider",
+        QString::number(seconds * kMillisecondsPerRealSecond),
+        QString::number(order)
+    };
+    process->start(workerPath, arguments);
 }
 
 void RestaurantController::consumeOutput(PosixWorkerProcess *process)
@@ -418,251 +382,26 @@ void RestaurantController::handleWorkerLine(PosixWorkerProcess *process, const Q
 {
     const WorkerInfo info = workers.value(process);
     const QString message = QString::fromUtf8(line);
-    if (info.role == WorkerRole::Chef) {
-        const QRegularExpression dishExpression("dish=([^|]+)");
-        const auto dishMatch = dishExpression.match(message);
-        const QString completedDish = dishMatch.hasMatch() ? dishMatch.captured(1) : info.dish;
-        if (message.startsWith("COOKING|")) {
-            const QRegularExpression progressExpression("progress=(\\d+)");
-            const auto match = progressExpression.match(message);
-            if (match.hasMatch()) {
-                for (DishRecord &dish : kitchenDishes) {
-                    if (dish.order == info.order && dish.name == completedDish && dish.status != "Ready") {
-                        dish.progress = match.captured(1).toInt();
-                        dish.status = "Cooking";
-                    }
-                }
-                publishKitchen();
-            }
-        } else if (message.startsWith("DONE|")) {
-            finishDish(info.order, completedDish);
-        }
-    } else if (info.role == WorkerRole::Rider) {
-        const int index = billIndex(info.order);
-        if (index < 0)
-            return;
-        if (message.startsWith("SIGNAL_ERROR|")) {
-            emit statusMessage(QString("Reliable delivery signal failed for order #%1; worker completion output will be used.")
-                                   .arg(info.order));
-        } else if (message.startsWith("RIDING|")) {
-            if (completedRiderOrders.contains(info.order) || bills[index].status == "Delivered")
-                return;
-            const QRegularExpression progressExpression("progress=(\\d+)");
-            const auto match = progressExpression.match(message);
-            if (match.hasMatch()) {
-                bills[index].progress = match.captured(1).toInt();
-                bills[index].status = "Out for delivery";
-                publishBills();
-            }
-        } else if (message.startsWith("DELIVERED|")) {
-            riderOutputCompleted.insert(info.order);
-            completeRiderDelivery(info.order);
-        }
-    }
-}
-
-void RestaurantController::handleChefFailure(PosixWorkerProcess *process, const WorkerInfo &info)
-{
-    const bool wasCooking = info.stoveNumber > 0 && !info.dish.isEmpty();
-    if (wasCooking) {
-        activeChefs = qMax(0, activeChefs - 1);
-        cookingOrders.remove(info.order);
-        kitchenModule.releaseStove(info.stoveNumber);
-        const auto task = cookingTaskByOrder.take(info.order);
-        if (task)
-            kitchenModule.cancelCookingTask(task);
-        for (DishRecord &dish : kitchenDishes) {
-            if (dish.order == info.order && dish.name == info.dish &&
-                dish.status != "Ready" && dish.status != "Awaiting FIFO 2") {
-                dish.status = "Cooking failed";
-                dish.stoveNumber = 0;
-                dish.actualCookMs = dish.cookDurationMs * dish.progress / 100;
-            }
-        }
-        updateOrder(info.order,
-            QString("Kitchen recovery — %1 failed; remaining dishes continue").arg(info.dish));
-    }
-
-    if (chefByOrder.value(info.order) == process)
-        chefByOrder.remove(info.order);
-    if (chefByOrder.isEmpty())
-        chefProcessGroup = -1;
-    chefStartedAt.remove(info.order);
-    publishKitchen();
-    if (!wasCooking)
-        emit statusMessage(QString("Idle chef for order #%1 exited; queued dishes will be reassigned.")
+    const int index = billIndex(info.order);
+    if (index < 0)
+        return;
+    if (message.startsWith("SIGNAL_ERROR|")) {
+        emit statusMessage(QString("Reliable delivery signal failed for order #%1; worker completion output will be used.")
                                .arg(info.order));
-}
-
-void RestaurantController::queueCookingTask(int order, const QString &dish, int seconds)
-{
-    auto cancelled = std::make_shared<std::atomic_bool>(false);
-    cookingTaskByOrder.insert(order, cancelled);
-    kitchenModule.enqueueCookingTask(seconds * kMillisecondsPerRealSecond, cancelled,
-        [this, order, dish, cancelled] {
-            QMetaObject::invokeMethod(this, [this, order, dish, cancelled] {
-                if (shuttingDown || cancelled->load())
-                    return;
-                for (DishRecord &record : kitchenDishes) {
-                    if (record.order == order && record.name == dish &&
-                        record.status != "Ready" && record.status != "Cooking failed") {
-                        record.cookingStartedAtMs = clock.elapsed();
-                        record.status = "Cooking";
-                    }
-                }
-                publishKitchen();
-            }, Qt::QueuedConnection);
-        },
-        [this, order, dish, cancelled](int progress) {
-            QMetaObject::invokeMethod(this, [this, order, dish, progress, cancelled] {
-                if (shuttingDown || cancelled->load())
-                    return;
-                for (DishRecord &record : kitchenDishes) {
-                    if (record.order == order && record.name == dish &&
-                        record.status != "Ready" && record.status != "Cooking failed") {
-                        record.progress = progress;
-                    }
-                }
-                publishKitchen();
-            }, Qt::QueuedConnection);
-        },
-        [this, order, dish, cancelled](int actualCookMs) {
-            QMetaObject::invokeMethod(this, [this, order, dish, cancelled, actualCookMs] {
-                if (shuttingDown || cancelled->load())
-                    return;
-                for (DishRecord &record : kitchenDishes) {
-                    if (record.order == order && record.name == dish)
-                        record.actualCookMs = actualCookMs;
-                }
-                publishKitchen();
-                PosixWorkerProcess *chef = chefByOrder.value(order, nullptr);
-                if (!chef || chef->state() != QProcess::Running ||
-                    ::kill(static_cast<pid_t>(chef->processId()), SIGALRM) != 0) {
-                    if (chef)
-                        chef->terminate();
-                    else
-                        emit statusMessage(QString("Chef process is unavailable for order #%1.").arg(order));
-                }
-            }, Qt::QueuedConnection);
-        });
-}
-
-void RestaurantController::scheduleChefs()
-{
-    if (kitchenPaused)
-        return;
-
-    while (activeChefs < kMaxChefs) {
-        const auto nextDish = kitchenModule.takeNextDish(cookingOrders);
-        if (!nextDish)
+    } else if (message.startsWith("RIDING|")) {
+        if (completedRiderOrders.contains(info.order) || bills[index].status == "Delivered")
             return;
-        const int stoveNumber = kitchenModule.tryAcquireStove();
-        if (stoveNumber == 0) {
-            kitchenModule.enqueueDish(*nextDish);
-            return;
+        const QRegularExpression progressExpression("progress=(\\d+)");
+        const auto match = progressExpression.match(message);
+        if (match.hasMatch()) {
+            bills[index].progress = match.captured(1).toInt();
+            bills[index].status = "Out for delivery";
+            publishBills();
         }
-
-        const int orderNumber = nextDish->order;
-        const QString dishName = nextDish->name;
-        const int dishCookSeconds = nextDish->seconds;
-        cookingOrders.insert(orderNumber);
-        ++activeChefs;
-        if (!startedOrders.contains(orderNumber)) {
-            startedOrders.insert(orderNumber);
-            orderTerminalModule.markCookingStarted(orderNumber, clock.elapsed());
-            updateOrder(orderNumber, "Cooking");
-        }
-        for (DishRecord &dish : kitchenDishes) {
-            if (dish.order == orderNumber && dish.status == "Queued" &&
-                dish.name == dishName) {
-                dish.status = "Starting chef";
-                dish.stoveNumber = stoveNumber;
-                dish.schedulingPolicy =
-                    kitchenModule.scheduling() ==
-                            restaurant::modules::KitchenModule::DishScheduling::Priority
-                        ? "Priority" : "SJF";
-            }
-        }
-        publishKitchen();
-        PosixWorkerProcess *chef = chefByOrder.value(orderNumber, nullptr);
-        if (chef && chef->state() == QProcess::Running) {
-            WorkerInfo &info = workers[chef];
-            info.dish = dishName;
-            info.seconds = dishCookSeconds;
-            info.stoveNumber = stoveNumber;
-            if (!chef->writeToStandardInput(QString("COOK|dish=%1|milliseconds=%2\n")
-                    .arg(dishName).arg(dishCookSeconds * kMillisecondsPerRealSecond).toUtf8())) {
-                chef->terminate();
-            } else {
-                for (DishRecord &dish : kitchenDishes) {
-                    if (dish.order == orderNumber && dish.name == dishName) {
-                        dish.processId = chef->processId();
-                        dish.stoveNumber = stoveNumber;
-                    }
-                }
-                publishKitchen();
-                queueCookingTask(orderNumber, dishName, dishCookSeconds);
-            }
-        } else {
-            launchWorker(WorkerRole::Chef, orderNumber, dishName, dishCookSeconds, stoveNumber);
-        }
+    } else if (message.startsWith("DELIVERED|")) {
+        riderOutputCompleted.insert(info.order);
+        completeRiderDelivery(info.order);
     }
-}
-
-void RestaurantController::finishDish(int order, const QString &dishName)
-{
-    qint64 turnaroundMs = -1;
-    QString completedPolicy;
-    int cookingSeconds = 0;
-    const auto cookingTask = cookingTaskByOrder.take(order);
-    if (cookingTask)
-        kitchenModule.cancelCookingTask(cookingTask);
-    for (DishRecord &dish : kitchenDishes) {
-        if (dish.order == order && dish.name == dishName && dish.status != "Ready" &&
-            dish.status != "Awaiting FIFO 2") {
-            dish.status = "Awaiting FIFO 2";
-            dish.progress = 100;
-            dish.stoveNumber = 0;
-            dish.turnaroundMs = qMax<qint64>(0, clock.elapsed() - dish.queuedAtMs);
-            turnaroundMs = dish.turnaroundMs;
-            completedPolicy = dish.schedulingPolicy;
-            cookingSeconds = static_cast<int>(dish.cookDurationMs / kMillisecondsPerRealSecond);
-            break;
-        }
-    }
-    if (turnaroundMs < 0)
-        return;
-    if (turnaroundMs >= 0) {
-        if (completedPolicy == "Priority")
-            priorityActualTurnaroundMs.append(turnaroundMs);
-        else
-            sjfActualTurnaroundMs.append(turnaroundMs);
-    }
-    PosixWorkerProcess *chef = chefByOrder.value(order, nullptr);
-    if (chef && workers.contains(chef) && workers[chef].dish == dishName) {
-        workers[chef].dish.clear();
-        activeChefs = qMax(0, activeChefs - 1);
-        cookingOrders.remove(order);
-        kitchenModule.releaseStove(workers[chef].stoveNumber);
-        workers[chef].stoveNumber = 0;
-    }
-    publishKitchen();
-    kitchenModule.writeDishReady(order, dishName, cookingSeconds);
-    bool allReported = true;
-    for (const DishRecord &dish : kitchenDishes) {
-        if (dish.order == order && dish.status != "Awaiting FIFO 2" &&
-            dish.status != "Ready" && dish.status != "Cooking failed") {
-            allReported = false;
-            break;
-        }
-    }
-    if (allReported && chef) {
-        workers[chef].dish.clear();
-        chefByOrder.remove(order);
-        chef->writeToStandardInput("QUIT\n");
-    }
-    scheduleChefs();
-    publishExperiments();
 }
 
 void RestaurantController::createBillIfReady(int order)
@@ -673,7 +412,7 @@ void RestaurantController::createBillIfReady(int order)
 
     QStringList remainingDishes = orderRecord->dishes;
 
-    for (const DishRecord &dish : kitchenDishes) {
+    for (const DishRecord &dish : kitchenModule.dishes()) {
         if (dish.order == order && dish.status == "Ready")
             remainingDishes.removeOne(dish.name);
     }
@@ -736,8 +475,7 @@ void RestaurantController::dispatchRiders()
         bills[index].status = "Rider assigned";
         bills[index].progress = 0;
         publishBills();
-        launchWorker(WorkerRole::Rider, order, {},
-                     orderTerminalModule.deliveryDurationSeconds(order));
+        launchRiderWorker(order, orderTerminalModule.deliveryDurationSeconds(order));
     }
 }
 
@@ -803,7 +541,6 @@ void RestaurantController::publishOrders()
 {
     emit ordersChanged(orderTerminalModule.orderRecords());
 }
-void RestaurantController::publishKitchen() { emit kitchenChanged(kitchenDishes); }
 void RestaurantController::publishBills() { emit billsChanged(bills, totalSales); }
 
 int RestaurantController::billIndex(int number) const
@@ -878,19 +615,7 @@ void RestaurantController::handleKitchenOrder(
         fcfsActualWaitingMs.append(*waitingMs);
     publishOrders();
 
-    for (const OrderedDish &orderedDish : dishes) {
-        DishRecord record {order, orderedDish.name, "Queued", 0, 0};
-        record.queuedAtMs = clock.elapsed();
-        const int actualSeconds = orderedDish.cookSeconds;
-        record.cookDurationMs = static_cast<qint64>(actualSeconds) * kMillisecondsPerRealSecond;
-        const restaurant::domain::MenuItem *menuItem =
-            restaurant::domain::findMenuItem(orderedDish.name);
-        record.priority = menuItem ? menuItem->priority : 1;
-        kitchenDishes.append(record);
-        kitchenModule.enqueueDish({order, orderedDish.name, actualSeconds, record.priority});
-    }
-    publishKitchen();
-    scheduleChefs();
+    kitchenModule.enqueueOrder(order, dishes);
     emit statusMessage(QString("Order #%1 reached the kitchen over FIFO 1 (%2 dishes).")
                            .arg(order).arg(dishes.size()));
     publishExperiments();
@@ -902,16 +627,9 @@ void RestaurantController::handleBillingReady(int order, const QString &dish, in
     const auto orderRecord = orderTerminalModule.orderRecord(order);
     if (!orderRecord || dish.isEmpty())
         return;
-    for (DishRecord &record : kitchenDishes) {
-        if (record.order == order && record.name == dish &&
-            record.status == "Awaiting FIFO 2") {
-            record.status = "Ready";
-            record.progress = 100;
-            orderTerminalModule.markDishReady(order);
-            break;
-        }
-    }
-    publishKitchen();
+    if (!kitchenModule.markDishReady(order, dish))
+        return;
+    orderTerminalModule.markDishReady(order);
     publishOrders();
     QStringList remaining = orderRecord->dishes;
     for (const QString &readyDish : billingReadyDishes[order])

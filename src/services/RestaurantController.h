@@ -12,9 +12,6 @@
 #include <QHash>
 #include <QElapsedTimer>
 #include <QTimer>
-#include <atomic>
-#include <memory>
-#include <sys/types.h>
 
 class RestaurantController : public QObject
 {
@@ -41,25 +38,19 @@ signals:
     void orderRejected(const QString &message);
 
 private:
-    enum class WorkerRole { Chef, Rider };
-
-    struct WorkerInfo { WorkerRole role; int order; QString dish; int seconds; int stoveNumber = 0; };
+    struct WorkerInfo { int order; };
 
     QString workerPath;
     QString memorySchedulingAlgorithm = "First Fit";
-    DishList kitchenDishes;
     BillList bills;
     QQueue<int> waitingDeliveries;
     QHash<PosixWorkerProcess *, WorkerInfo> workers;
-    QHash<int, PosixWorkerProcess *> chefByOrder;
     QHash<qint64, int> riderOrderByPid;
     QHash<PosixWorkerProcess *, QByteArray> outputBuffers;
     QSet<int> billedOrders;
     QSet<int> completedRiderOrders;
     QSet<int> riderOutputCompleted;
-    int activeChefs = 0;
     int activeRiders = 0;
-    pid_t chefProcessGroup = -1;
     double totalSales = 0.0;
     bool kitchenPaused = false;
     bool shuttingDown = false;
@@ -70,10 +61,6 @@ private:
     qint64 accumulatedPauseDurationMs = 0;
     QVector<QPointF> pauseCompletionSamples;
     QElapsedTimer clock;
-    QHash<int, qint64> chefStartedAt;
-    QSet<int> startedOrders;
-    QSet<int> cookingOrders;
-    QHash<int, std::shared_ptr<std::atomic_bool>> cookingTaskByOrder;
     QHash<int, QStringList> billingReadyDishes;
     QVector<qint64> fcfsActualWaitingMs;
     QVector<qint64> roundRobinActualWaitingMs;
@@ -88,14 +75,9 @@ private:
     restaurant::modules::BillingDeliveryModule billingModule;
 
 /// khalil comit
-    void launchWorker(WorkerRole role, int order, const QString &dish, int seconds,
-                      int stoveNumber = 0);
-    void queueCookingTask(int order, const QString &dish, int seconds);
-    void handleChefFailure(PosixWorkerProcess *process, const WorkerInfo &info);
+    void launchRiderWorker(int order, int seconds);
     void consumeOutput(PosixWorkerProcess *process);
     void handleWorkerLine(PosixWorkerProcess *process, const QByteArray &line);
-    void scheduleChefs();
-    void finishDish(int order, const QString &dish);
     void createBillIfReady(int order);
     void completeBilling(int order,
         const restaurant::modules::BillingDeliveryModule::BillCalculation &calculation);
@@ -104,7 +86,6 @@ private:
     void finishDelivery(int order);
     void updateOrder(int number, const QString &status);
     void publishOrders();
-    void publishKitchen();
     void publishBills();
     int billIndex(int number) const;
     void handleKitchenOrder(int order, int table, const QVector<OrderedDish> &dishes);
