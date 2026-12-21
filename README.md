@@ -87,6 +87,8 @@ The Orders module owns:
 - terminal scheduling state;
 - terminal order waiting measurements.
 
+Its implementation is divided by responsibility: `OrderTerminalModule.cpp` handles module setup and scheduling state, `OrderTerminalOrders.cpp` handles validation and order records, `OrderTerminalWorkers.cpp` handles terminal child processes and pipes, and `OrderTerminalIpc.cpp` handles FIFO lifecycle and dispatch.
+
 #### Kitchen
 
 The Kitchen module owns:
