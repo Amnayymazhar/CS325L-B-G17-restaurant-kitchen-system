@@ -14,7 +14,6 @@
 namespace restaurant::modules {
 
 namespace {
-constexpr int kMaxChefWorkers = 2;
 constexpr int kMillisecondsPerRealSecond = 1000;
 }
 

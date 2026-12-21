@@ -7,7 +7,7 @@
 namespace restaurant::modules {
 
 namespace {
-constexpr int kMaxActiveChefs = 2;
+constexpr int kMaxActiveChefs = 3;
 }
 
 void KitchenModule::enqueueDish(PendingDish dish)

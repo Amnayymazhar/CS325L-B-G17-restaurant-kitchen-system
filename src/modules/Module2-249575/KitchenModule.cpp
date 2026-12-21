@@ -27,6 +27,10 @@ KitchenModule::KitchenModule(QObject *parent)
         if (pthread_create(&chefThreads[chefThreadsStarted], &customStackAttributes,
                            chefThreadMain, this) == 0)
             ++chefThreadsStarted;
+        if (chefThreadsStarted < 3 &&
+            pthread_create(&chefThreads[chefThreadsStarted], &customStackAttributes,
+                           chefThreadMain, this) == 0)
+            ++chefThreadsStarted;
         pthread_attr_destroy(&customStackAttributes);
     }
 }

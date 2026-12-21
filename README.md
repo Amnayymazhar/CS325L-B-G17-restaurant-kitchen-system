@@ -96,7 +96,7 @@ The Kitchen module owns:
 - SJF/Priority pending-dish selection;
 - queued and active dish records, progress, and cooking measurements;
 - Chef worker process lifecycle, failure recovery, and stove assignment;
-- two POSIX cooking pthreads;
+- three POSIX cooking pthreads;
 - pause/resume and cooking-task cancellation;
 - FIFO 1 reads and FIFO 2 writes.
 
@@ -196,7 +196,7 @@ The chef worker also installs `SIGALRM`. The rider worker reports delivery progr
 5. Orders applies FCFS or Round Robin dispatch and writes FIFO 1.
 6. Kitchen receives FIFO 1, creates queued dish records, and releases the terminal-queue slot.
 7. Kitchen schedules individual dishes and acquires one of three stove permits.
-8. Kitchen creates or reuses a chef child for the order; one of two Kitchen pthreads times each dish and signals the child with `SIGALRM` at completion.
+8. Kitchen creates or reuses a chef child for the order; one of three Kitchen pthreads times each dish and signals the child with `SIGALRM` at completion.
 9. Kitchen processes the child's `DONE|...` event, updates its dish record, and writes ready dish information through FIFO 2.
 10. Billing receives FIFO 2 and creates a bill only after all dish-ready records arrive.
 11. The bill is calculated from the shared menu catalogue, including 10% tax.
@@ -285,7 +285,7 @@ FIFO writes are newline-framed and queued by the module that owns the correspond
 | Bill list and sales | `pthread_mutex_t` | protects shared totals |
 | Chef task queue | `pthread_mutex_t` | protects task insertion/removal |
 
-The Kitchen creates two POSIX cooking pthreads. Each coordinates active cooking time and progress with its per-order chef child. Although the stove semaphore has three permits, the two cooking pthreads cap actual simultaneous cooking at two dishes; the third permit cannot increase cooking concurrency without violating the two-thread requirement.
+The Kitchen creates three POSIX cooking pthreads. Each coordinates active cooking time and progress with its per-order Chef child. The three pthreads and the three-stove semaphore allow up to three dishes from different orders to cook concurrently.
 
 ## Scheduling algorithms
 

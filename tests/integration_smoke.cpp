@@ -191,7 +191,7 @@ int main(int argc, char **argv)
         << "separateChefs=" << everyOrderGotASeparateChef;
     return result == 0 && resultsValid && everyOrderCooked && noDishCookedTwice &&
         cookingDurationsValid &&
-        maximumConcurrentCooks >= 2 && maximumConcurrentCooks <= 2 && stoveAssignmentsValid &&
+        maximumConcurrentCooks >= 3 && maximumConcurrentCooks <= 3 && stoveAssignmentsValid &&
         !dishFinishedWhilePaused && everyOrderGotASeparateChef &&
         everyOrderRecordDelivered &&
         invalidOrderRejected &&

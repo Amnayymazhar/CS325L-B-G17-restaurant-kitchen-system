@@ -7,6 +7,13 @@ int main()
     restaurant::modules::KitchenModule kitchen;
     QSet<int> noActiveOrders;
 
+    if (kitchen.maxStoves() != 3 || kitchen.chefThreadCount() != 3) {
+        qCritical() << "Kitchen concurrency resources are incorrect"
+                    << "stoves=" << kitchen.maxStoves()
+                    << "chefThreads=" << kitchen.chefThreadCount();
+        return 6;
+    }
+
     kitchen.setScheduling(restaurant::modules::KitchenModule::DishScheduling::SJF);
     kitchen.enqueueDish({1, "Long dish", 30, 1});
     kitchen.enqueueDish({2, "Short dish", 5, 1});

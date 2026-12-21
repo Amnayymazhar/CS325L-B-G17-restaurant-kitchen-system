@@ -103,7 +103,7 @@ private:
     pthread_cond_t pauseChanged {};
     sem_t chefTasksAvailable {};
     QQueue<std::function<void()>> chefTasks;
-    pthread_t chefThreads[2] {};
+    pthread_t chefThreads[3] {};
     int chefThreadsStarted = 0;
     std::atomic_bool stoppingThreads {false};
     bool paused = false;
