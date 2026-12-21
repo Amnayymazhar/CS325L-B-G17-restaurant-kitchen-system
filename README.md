@@ -70,7 +70,7 @@ restaurant-system/
 
 ### Central integration controller
 
-`src/services/RestaurantController.cpp` coordinates order, dish, bill, and worker state and publishes Qt signals for the GUI. Each module owns its FIFO endpoints and its module-specific queues and synchronization.
+`src/modules/Module1-249588/OrderTerminalModule.cpp` owns order validation, order records and status, active-order capacity, terminal workers, and Orders IPC. `src/services/RestaurantController.cpp` coordinates handoffs between the modules and publishes Qt signals for the GUI. Modules own their endpoint usage and module-specific queues; the low-level FIFO and process adapters remain shared services.
 
 The controller is not a module implementation for all features. Terminal, Kitchen, and Billing details remain in their own directories under `src/modules/`.
 
@@ -81,6 +81,7 @@ The controller is not a module implementation for all features. Terminal, Kitche
 The Orders module owns:
 
 - waiting-order capacity and its 10-order semaphore;
+- order validation, order records, and order-status transitions;
 - FCFS/Round Robin selection;
 - FIFO 1 writer queues;
 - terminal scheduling state;
@@ -180,7 +181,7 @@ The chef worker also installs `SIGALRM`. The rider worker reports delivery progr
 ## Complete order lifecycle
 
 1. The user enters a table, comma-separated dishes, cook time, and delivery time.
-2. The controller validates the text and reserves one of the 10 waiting-order slots.
+2. The Orders module validates the text, creates the order record, and reserves one of the 10 waiting-order slots.
 4. A persistent terminal role is started or reused for the table.
 5. The terminal process reports a newline-framed order through its anonymous stdout pipe.
 6. Orders applies FCFS or Round Robin dispatch and writes FIFO 1.

@@ -13,7 +13,6 @@
 #include <unistd.h>
 
 namespace {
-constexpr int kMaxActiveOrders = 10;
 constexpr int kMaxChefs = 2;
 constexpr int kMaxRiders = 2;
 constexpr int kMillisecondsPerRealSecond = 1000;
@@ -45,21 +44,6 @@ void handleApplicationSignalInfo(int signalNumber, siginfo_t *signalInfo, void *
         deliverySignalOrder = signalInfo ? signalInfo->si_value.sival_int : 0;
         deliverySignalPid = signalInfo ? signalInfo->si_pid : 0;
     }
-}
-
-QStringList parseDishes(const QString &text)
-{
-    QStringList dishes;
-    for (QString dish : text.split(',', QString::SkipEmptyParts)) {
-        dish = dish.trimmed();
-        dish.replace('|', ' ');
-        dish.replace('\n', ' ');
-        if (!dish.isEmpty())
-            dishes.append(dish.left(40));
-        if (dishes.size() == 12)
-            break;
-    }
-    return dishes;
 }
 
 }
@@ -134,10 +118,7 @@ RestaurantController::RestaurantController(QObject *parent)
     const auto ipcError = [this](const QString &message) {
         const auto match = QRegularExpression("order=(\\d+)").match(message);
         const int order = match.hasMatch() ? match.captured(1).toInt() : 0;
-        if (order > 0 && message.startsWith("Orders FIFO 1")) {
-            updateOrder(order, "Kitchen communication failed");
-            releaseOrderSlot(order);
-        } else if (order > 0 && message.startsWith("Kitchen FIFO 2")) {
+        if (order > 0 && message.startsWith("Kitchen FIFO 2")) {
             updateOrder(order, "Billing failed");
             if (billIndex(order) < 0) {
                 BillRecord bill;
@@ -153,7 +134,7 @@ RestaurantController::RestaurantController(QObject *parent)
                 bills[index].status = "Delivery status failed";
                 publishBills();
             }
-            releaseOrderSlot(order);
+            orderTerminalModule.releaseOrderSlot(order);
         }
         emit statusMessage(message);
         publishOrders();
@@ -163,8 +144,7 @@ RestaurantController::RestaurantController(QObject *parent)
         emit statusMessage("Could not start Orders FIFO endpoints.");
     orderTerminalModule.configureTerminalWorkers(this, workerPath,
         [this](int order, const QString &error) {
-            updateOrder(order, "Terminal error");
-            releaseOrderSlot(order);
+            publishOrders();
             emit statusMessage(QString("Terminal error for order #%1: %2").arg(order).arg(error));
         });
     if (!kitchenModule.startIpc(this,
@@ -205,62 +185,22 @@ RestaurantController::~RestaurantController()
 
 int RestaurantController::activeOrderCount() const
 {
-    int count = 0;
-    for (const OrderRecord &order : orders) {
-        if (order.status != "Delivered" && order.status != "Terminal error" &&
-            order.status != "Kitchen error" && order.status != "Delivery failed" &&
-            order.status != "Billing failed")
-            ++count;
-    }
-    return count;
+    return orderTerminalModule.activeOrderCount();
 }
 
 void RestaurantController::placeOrder(int table, const QString &dishText, int deliverySeconds)
 {
-    if (!ipcReady) {
-        emit orderRejected("Restaurant IPC is unavailable; this instance cannot accept orders.");
+    const auto submission = orderTerminalModule.createOrder(
+        table, dishText, deliverySeconds, ipcReady, clock.elapsed());
+    if (!submission.accepted) {
+        emit orderRejected(submission.error);
         return;
     }
-    const QStringList dishes = parseDishes(dishText);
-    if (dishes.isEmpty()) {
-        emit orderRejected("Enter at least one dish, separated by commas.");
-        return;
-    }
-    double orderTotal = 0.0;
-    if (!restaurant::domain::menuTotal(dishes, &orderTotal)) {
-        emit orderRejected("One or more dishes are not in the restaurant menu.");
-        return;
-    }
-    QVector<OrderedDish> orderedDishes;
-    orderedDishes.reserve(dishes.size());
-    for (const QString &name : dishes) {
-        const restaurant::domain::MenuItem *item = restaurant::domain::findMenuItem(name);
-        if (!item) {
-            emit orderRejected("One or more dishes are not in the restaurant menu.");
-            return;
-        }
-        orderedDishes.append({item->name, item->cookSeconds});
-    }
-
-    if (!orderTerminalModule.tryReserveOrder()) {
-        emit orderRejected("The active order queue is full (10 orders). Try again when a delivery completes.");
-        return;
-    }
- //next commit from here
-    const int number = nextOrder++;
-    heldOrderSlots.insert(number);
-    OrderRecord order;
-    order.number = number;
-    order.table = table;
-    order.dishes = dishes;
-    order.status = "Sending from terminal";
-    orders.append(order);
-    acceptedAt.insert(number, clock.elapsed());
-    deliveryDurations.insert(number, deliverySeconds);
     publishOrders();
-    emit statusMessage(QString("Order #%1 accepted — terminal worker starting.").arg(number));
-    emit orderAccepted(number);
-    orderTerminalModule.submitTerminalOrder(number, table, orderedDishes);
+    emit statusMessage(QString("Order #%1 accepted — terminal worker starting.")
+                           .arg(submission.number));
+    emit orderAccepted(submission.number);
+    orderTerminalModule.submitTerminalOrder(submission.number, table, submission.dishes);
 
 }
 
@@ -275,8 +215,7 @@ void RestaurantController::setDishScheduling(const QString &algorithm)
 
 void RestaurantController::setTerminalScheduling(const QString &algorithm)
 {
-    terminalSchedulingAlgorithm = algorithm == "Round Robin" ? "Round Robin" : "FCFS";
-    orderTerminalModule.setScheduling(terminalSchedulingAlgorithm == "Round Robin"
+    orderTerminalModule.setScheduling(algorithm == "Round Robin"
         ? restaurant::modules::OrderTerminalModule::SchedulingAlgorithm::RoundRobin
         : restaurant::modules::OrderTerminalModule::SchedulingAlgorithm::FCFS);
     publishExperiments();
@@ -662,9 +601,7 @@ void RestaurantController::scheduleChefs()
         ++activeChefs;
         if (!startedOrders.contains(orderNumber)) {
             startedOrders.insert(orderNumber);
-            const int index = orderIndex(orderNumber);
-            if (index >= 0)
-                orders[index].waitingMs = qMax<qint64>(0, clock.elapsed() - acceptedAt.value(orderNumber));
+            orderTerminalModule.markCookingStarted(orderNumber, clock.elapsed());
             updateOrder(orderNumber, "Cooking");
         }
         for (DishRecord &dish : kitchenDishes) {
@@ -759,11 +696,11 @@ void RestaurantController::finishDish(int order, const QString &dishName)
 
 void RestaurantController::createBillIfReady(int order)
 {
-    const int orderRow = orderIndex(order);
-    if (orderRow < 0 || billedOrders.contains(order))
+    const auto orderRecord = orderTerminalModule.orderRecord(order);
+    if (!orderRecord || billedOrders.contains(order))
         return;
 
-    QStringList remainingDishes = orders[orderRow].dishes;
+    QStringList remainingDishes = orderRecord->dishes;
 
     for (const DishRecord &dish : kitchenDishes) {
         if (dish.order == order && dish.status == "Ready")
@@ -774,7 +711,7 @@ void RestaurantController::createBillIfReady(int order)
 
     billedOrders.insert(order);
     updateOrder(order, "Ready — awaiting delivery");
-    billingModule.enqueueBill(order, orders[orderRow].dishes,
+    billingModule.enqueueBill(order, orderRecord->dishes,
         [this](int billedOrder,
                const restaurant::modules::BillingDeliveryModule::BillCalculation &calculation) {
             completeBilling(billedOrder, calculation);
@@ -828,7 +765,8 @@ void RestaurantController::dispatchRiders()
         bills[index].status = "Rider assigned";
         bills[index].progress = 0;
         publishBills();
-        launchWorker(WorkerRole::Rider, order, {}, deliveryDurations.value(order, 4));
+        launchWorker(WorkerRole::Rider, order, {},
+                     orderTerminalModule.deliveryDurationSeconds(order));
     }
 }
 
@@ -864,11 +802,11 @@ void RestaurantController::finishDelivery(int order)
     const int index = billIndex(order);
     if (index < 0 || bills[index].status != "Delivered")
         return;
-    const int orderRow = orderIndex(order);
-    if (orderRow >= 0) {
-        orders[orderRow].completedMs = qMax<qint64>(0, clock.elapsed() - acceptedAt.value(order));
+    const auto acceptedAt = orderTerminalModule.acceptedAtMilliseconds(order);
+    const auto completedMs = orderTerminalModule.completeOrder(order, clock.elapsed());
+    if (acceptedAt && completedMs) {
         qint64 pauseMs = 0;
-        const qint64 started = acceptedAt.value(order);
+        const qint64 started = *acceptedAt;
         const qint64 completed = clock.elapsed();
         for (const auto &interval : pauseIntervals)
             pauseMs += qMax<qint64>(0, qMin(completed, interval.second) -
@@ -876,40 +814,26 @@ void RestaurantController::finishDelivery(int order)
         if (pauseStartedAtMs >= 0)
             pauseMs += qMax<qint64>(0, completed - qMax(started, pauseStartedAtMs));
         pauseCompletionSamples.append(QPointF(pauseMs / 1000.0,
-                                               orders[orderRow].completedMs / 1000.0));
+                                               *completedMs / 1000.0));
     }
-    updateOrder(order, "Delivered");
+    if (completedMs)
+        publishOrders();
     emit statusMessage(QString("Order #%1 delivery status returned over FIFO 3.").arg(order));
-    releaseOrderSlot(order);
     publishExperiments();
-}
-
-void RestaurantController::releaseOrderSlot(int order)
-{
-    if (heldOrderSlots.remove(order) > 0)
-        orderTerminalModule.releaseOrder();
 }
 
 void RestaurantController::updateOrder(int number, const QString &status)
 {
-    const int index = orderIndex(number);
-    if (index >= 0) {
-        orders[index].status = status;
+    if (orderTerminalModule.setOrderStatus(number, status))
         publishOrders();
-    }
 }
 
-void RestaurantController::publishOrders() { emit ordersChanged(orders); }
+void RestaurantController::publishOrders()
+{
+    emit ordersChanged(orderTerminalModule.orderRecords());
+}
 void RestaurantController::publishKitchen() { emit kitchenChanged(kitchenDishes); }
 void RestaurantController::publishBills() { emit billsChanged(bills, totalSales); }
-
-int RestaurantController::orderIndex(int number) const
-{
-    for (int i = 0; i < orders.size(); ++i)
-        if (orders[i].number == number)
-            return i;
-    return -1;
-}
 
 int RestaurantController::billIndex(int number) const
 {
@@ -973,21 +897,15 @@ ExperimentSnapshot RestaurantController::experimentSnapshot() const
 void RestaurantController::handleKitchenOrder(
     int order, int table, const QVector<OrderedDish> &dishes)
 {
-    const int index = orderIndex(order);
-    if (index < 0 || dishes.isEmpty())
+    const auto waitingMs = orderTerminalModule.acceptKitchenOrder(order, table, dishes);
+    if (!waitingMs)
         return;
-    orders[index].table = table;
-    QStringList dishNames;
-    for (const OrderedDish &dish : dishes)
-        dishNames.append(dish.name);
-    orders[index].dishes = dishNames;
-    orders[index].waitingMs = orderTerminalModule.takeWaitingMilliseconds(order);
-    if (terminalSchedulingAlgorithm == "Round Robin")
-        roundRobinActualWaitingMs.append(orders[index].waitingMs);
+    if (orderTerminalModule.schedulingAlgorithm() ==
+        restaurant::modules::OrderTerminalModule::SchedulingAlgorithm::RoundRobin)
+        roundRobinActualWaitingMs.append(*waitingMs);
     else
-        fcfsActualWaitingMs.append(orders[index].waitingMs);
-    releaseOrderSlot(order);
-    updateOrder(order, "Sent to kitchen");
+        fcfsActualWaitingMs.append(*waitingMs);
+    publishOrders();
 
     kitchenModule.lockCookingQueue();
     for (const OrderedDish &orderedDish : dishes) {
@@ -1012,21 +930,21 @@ void RestaurantController::handleKitchenOrder(
 void RestaurantController::handleBillingReady(int order, const QString &dish, int cookingSeconds)
 {
     Q_UNUSED(cookingSeconds);
-    const int orderRow = orderIndex(order);
-    if (orderRow < 0 || dish.isEmpty())
+    const auto orderRecord = orderTerminalModule.orderRecord(order);
+    if (!orderRecord || dish.isEmpty())
         return;
     for (DishRecord &record : kitchenDishes) {
         if (record.order == order && record.name == dish &&
             record.status == "Awaiting FIFO 2") {
             record.status = "Ready";
             record.progress = 100;
-            ++orders[orderRow].readyDishes;
+            orderTerminalModule.markDishReady(order);
             break;
         }
     }
     publishKitchen();
     publishOrders();
-    QStringList remaining = orders[orderRow].dishes;
+    QStringList remaining = orderRecord->dishes;
     for (const QString &readyDish : billingReadyDishes[order])
         remaining.removeOne(readyDish);
     if (!remaining.removeOne(dish))

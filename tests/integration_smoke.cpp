@@ -33,16 +33,22 @@ int main(int argc, char **argv)
     QHash<QString, QString> previousDishStatus;
     QHash<QString, int> cookingStartsByDish;
     QSet<int> deliveredOrders;
+    OrderList latestOrders;
     DishList latestDishes;
     BillList latestBills;
     bool resultsValid = true;
     bool quitScheduled = false;
     bool kitchenPaused = false;
+    bool invalidOrderRejected = false;
     bool dishFinishedWhilePaused = false;
     int maximumConcurrentCooks = 0;
     bool stoveAssignmentsValid = true;
     bool cookingDurationsValid = true;
 
+    QObject::connect(&controller, &RestaurantController::ordersChanged, &application,
+        [&](const OrderList &orders) { latestOrders = orders; });
+    QObject::connect(&controller, &RestaurantController::orderRejected, &application,
+        [&](const QString &) { invalidOrderRejected = true; });
     QObject::connect(&controller, &RestaurantController::kitchenChanged, &application,
         [&](const DishList &dishes) {
             latestDishes = dishes;
@@ -113,6 +119,7 @@ int main(int argc, char **argv)
         });
 
     QTimer::singleShot(0, &controller, [&controller, &smokeOrders, &kitchenPaused] {
+        controller.placeOrder(1, "Not a menu item", 1);
         for (int i = 0; i < smokeOrders.size(); ++i)
             controller.placeOrder((i % 3) + 1, smokeOrders[i], 1);
         QTimer::singleShot(100, &controller, [&controller, &kitchenPaused] {
@@ -153,11 +160,26 @@ int main(int argc, char **argv)
             allChefPids.insert(pid);
         }
     }
+    QVector<bool> orderRecordsDelivered(expectedDishCounts.size() + 1, false);
+    for (const OrderRecord &order : latestOrders) {
+        if (order.number < 1 || order.number > expectedDishCounts.size())
+            continue;
+        const int expectedDishCount = expectedDishCounts[order.number - 1];
+        orderRecordsDelivered[order.number] = order.status == "Delivered" &&
+            order.dishes.size() == expectedDishCount &&
+            order.readyDishes == expectedDishCount && order.completedMs > 0;
+    }
+    bool everyOrderRecordDelivered = latestOrders.size() == expectedDishCounts.size();
+    for (int order = 1; order <= expectedDishCounts.size(); ++order)
+        everyOrderRecordDelivered = everyOrderRecordDelivered && orderRecordsDelivered[order];
+
     qWarning().noquote()
         << "smoke result"
         << "everyDishReady=" << everyOrderCooked
         << "noDishCookedTwice=" << noDishCookedTwice
         << "delivered=" << deliveredOrders.size()
+        << "orderRecordsDelivered=" << everyOrderRecordDelivered
+        << "invalidOrderRejected=" << invalidOrderRejected
         << "validBills=" << resultsValid
         << "cookingDurations=" << cookingDurationsValid
         << "maxConcurrentCooks=" << maximumConcurrentCooks
@@ -171,5 +193,7 @@ int main(int argc, char **argv)
         cookingDurationsValid &&
         maximumConcurrentCooks >= 2 && maximumConcurrentCooks <= 2 && stoveAssignmentsValid &&
         !dishFinishedWhilePaused && everyOrderGotASeparateChef &&
+        everyOrderRecordDelivered &&
+        invalidOrderRejected &&
         deliveredOrders.size() == expectedDishCounts.size() ? 0 : 1;
 }

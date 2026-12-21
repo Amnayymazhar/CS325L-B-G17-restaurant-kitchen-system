@@ -48,9 +48,7 @@ private:
 
     QString workerPath;
     QString schedulingAlgorithm = "SJF";
-    QString terminalSchedulingAlgorithm = "FCFS";
     QString memorySchedulingAlgorithm = "First Fit";
-    OrderList orders;
     DishList kitchenDishes;
     BillList bills;
     QQueue<PendingDish> waitingDishes;
@@ -62,8 +60,6 @@ private:
     QSet<int> billedOrders;
     QSet<int> completedRiderOrders;
     QSet<int> riderOutputCompleted;
-    QSet<int> heldOrderSlots;
-    int nextOrder = 1;
     int activeChefs = 0;
     int activeRiders = 0;
     pid_t chefProcessGroup = -1;
@@ -77,9 +73,7 @@ private:
     qint64 accumulatedPauseDurationMs = 0;
     QVector<QPointF> pauseCompletionSamples;
     QElapsedTimer clock;
-    QHash<int, qint64> acceptedAt;
     QHash<int, qint64> chefStartedAt;
-    QHash<int, int> deliveryDurations;
     QSet<int> startedOrders;
     QSet<int> cookingOrders;
     QHash<int, std::shared_ptr<std::atomic_bool>> cookingTaskByOrder;
@@ -115,9 +109,7 @@ private:
     void publishOrders();
     void publishKitchen();
     void publishBills();
-    int orderIndex(int number) const;
     int billIndex(int number) const;
-    void releaseOrderSlot(int order);
     void handleKitchenOrder(int order, int table, const QVector<OrderedDish> &dishes);
     void handleBillingReady(int order, const QString &dish, int cookingSeconds);
     void handleDeliveredStatus(int order);
