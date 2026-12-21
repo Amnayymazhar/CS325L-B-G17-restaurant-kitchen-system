@@ -39,6 +39,9 @@ add_executable(restaurant_system
     src/modules/Module2-249575/KitchenWorkers.cpp
     src/modules/Module3-249578/BillingDeliveryModule.h
     src/modules/Module3-249578/BillingDeliveryModule.cpp
+    src/modules/Module3-249578/BillingDeliveryBilling.cpp
+    src/modules/Module3-249578/BillingDeliveryWorkers.cpp
+    src/modules/Module3-249578/BillingDeliveryIpc.cpp
     src/modules/Module1-249588/ui/OrdersPanel.h
     src/modules/Module1-249588/ui/OrdersPanel.cpp
     src/modules/Module2-249575/ui/KitchenPanel.h
@@ -81,6 +84,9 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenWorkers.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
+        src/modules/Module3-249578/BillingDeliveryBilling.cpp
+        src/modules/Module3-249578/BillingDeliveryWorkers.cpp
+        src/modules/Module3-249578/BillingDeliveryIpc.cpp
     )
     set_target_properties(restaurant_integration_smoke PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
@@ -110,6 +116,9 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenWorkers.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
+        src/modules/Module3-249578/BillingDeliveryBilling.cpp
+        src/modules/Module3-249578/BillingDeliveryWorkers.cpp
+        src/modules/Module3-249578/BillingDeliveryIpc.cpp
     )
     set_target_properties(restaurant_chef_failure_recovery PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

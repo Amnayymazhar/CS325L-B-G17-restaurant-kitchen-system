@@ -109,11 +109,16 @@ Its implementation is divided by responsibility: `KitchenModule.cpp` handles set
 The Billing module owns:
 
 - rider semaphore with capacity two;
+- bill records, sales totals, and delivery queue;
 - bill and sales mutex;
 - billing worker thread;
 - detached delivery-tracker thread;
 - First Fit/Best Fit memory-block allocation;
-- bill fragmentation measurements.
+- bill fragmentation measurements;
+- rider process lifecycle, progress, failure recovery, and delivery signals;
+- FIFO 2 ready reads and FIFO 3 delivery-status writes.
+
+Its implementation is divided by responsibility: `BillingDeliveryModule.cpp` handles memory allocation, module state, and lifecycle; `BillingDeliveryBilling.cpp` handles bill calculation results, queued billing, and rider dispatch; `BillingDeliveryWorkers.cpp` owns rider processes, output/progress, signal completion, and failure recovery; `BillingDeliveryIpc.cpp` handles the Billing FIFO endpoints.
 
 ## Main Qt interface
 

@@ -4,13 +4,11 @@
 #include "../modules/Module1-249588/OrderTerminalModule.h"
 #include "../modules/Module2-249575/KitchenModule.h"
 #include "../modules/Module3-249578/BillingDeliveryModule.h"
-#include "PosixWorkerProcess.h"
 
 #include <QObject>
-#include <QQueue>
-#include <QSet>
 #include <QHash>
 #include <QElapsedTimer>
+#include <QStringList>
 #include <QTimer>
 
 class RestaurantController : public QObject
@@ -38,20 +36,7 @@ signals:
     void orderRejected(const QString &message);
 
 private:
-    struct WorkerInfo { int order; };
-
     QString workerPath;
-    QString memorySchedulingAlgorithm = "First Fit";
-    BillList bills;
-    QQueue<int> waitingDeliveries;
-    QHash<PosixWorkerProcess *, WorkerInfo> workers;
-    QHash<qint64, int> riderOrderByPid;
-    QHash<PosixWorkerProcess *, QByteArray> outputBuffers;
-    QSet<int> billedOrders;
-    QSet<int> completedRiderOrders;
-    QSet<int> riderOutputCompleted;
-    int activeRiders = 0;
-    double totalSales = 0.0;
     bool kitchenPaused = false;
     bool shuttingDown = false;
     bool ipcReady = false;
@@ -61,7 +46,6 @@ private:
     qint64 accumulatedPauseDurationMs = 0;
     QVector<QPointF> pauseCompletionSamples;
     QElapsedTimer clock;
-    QHash<int, QStringList> billingReadyDishes;
     QVector<qint64> fcfsActualWaitingMs;
     QVector<qint64> roundRobinActualWaitingMs;
     QVector<qint64> sjfActualTurnaroundMs;
@@ -75,19 +59,9 @@ private:
     restaurant::modules::BillingDeliveryModule billingModule;
 
 /// khalil comit
-    void launchRiderWorker(int order, int seconds);
-    void consumeOutput(PosixWorkerProcess *process);
-    void handleWorkerLine(PosixWorkerProcess *process, const QByteArray &line);
-    void createBillIfReady(int order);
-    void completeBilling(int order,
-        const restaurant::modules::BillingDeliveryModule::BillCalculation &calculation);
-    void dispatchRiders();
-    void completeRiderDelivery(int order);
     void finishDelivery(int order);
     void updateOrder(int number, const QString &status);
     void publishOrders();
-    void publishBills();
-    int billIndex(int number) const;
     void handleKitchenOrder(int order, int table, const QVector<OrderedDish> &dishes);
     void handleBillingReady(int order, const QString &dish, int cookingSeconds);
     void handleDeliveredStatus(int order);
