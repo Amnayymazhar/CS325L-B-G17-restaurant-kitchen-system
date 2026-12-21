@@ -43,15 +43,12 @@ signals:
 private:
     enum class WorkerRole { Chef, Rider };
 
-    struct PendingDish { int order; QString name; int seconds; int priority; };
     struct WorkerInfo { WorkerRole role; int order; QString dish; int seconds; int stoveNumber = 0; };
 
     QString workerPath;
-    QString schedulingAlgorithm = "SJF";
     QString memorySchedulingAlgorithm = "First Fit";
     DishList kitchenDishes;
     BillList bills;
-    QQueue<PendingDish> waitingDishes;
     QQueue<int> waitingDeliveries;
     QHash<PosixWorkerProcess *, WorkerInfo> workers;
     QHash<int, PosixWorkerProcess *> chefByOrder;

@@ -206,7 +206,6 @@ void RestaurantController::placeOrder(int table, const QString &dishText, int de
 
 void RestaurantController::setDishScheduling(const QString &algorithm)
 {
-    schedulingAlgorithm = algorithm == "Priority" ? "Priority" : "SJF";
     kitchenModule.setScheduling(algorithm == "Priority"
         ? restaurant::modules::KitchenModule::DishScheduling::Priority
         : restaurant::modules::KitchenModule::DishScheduling::SJF);
@@ -553,50 +552,19 @@ void RestaurantController::scheduleChefs()
     if (kitchenPaused)
         return;
 
-    while (activeChefs < kMaxChefs && !waitingDishes.isEmpty()) {
-        kitchenModule.lockCookingQueue();
-        QList<PendingDish> pending;
-        while (!waitingDishes.isEmpty())
-            pending.append(waitingDishes.dequeue());
-        std::stable_sort(pending.begin(), pending.end(), [this](const PendingDish &a, const PendingDish &b) {
-            if (schedulingAlgorithm == "Priority") {
-                if (a.priority != b.priority)
-                    return a.priority > b.priority;
-            }
-            if (a.seconds != b.seconds)
-                return a.seconds < b.seconds;
-            if (a.order != b.order)
-                return a.order < b.order;
-            return a.name < b.name;
-        });
-        int selected = -1;
-        for (int i = 0; i < pending.size(); ++i) {
-            if (!cookingOrders.contains(pending[i].order)) {
-                selected = i;
-                break;
-            }
-        }
-        if (selected < 0) {
-            while (!pending.isEmpty())
-                waitingDishes.enqueue(pending.takeFirst());
-            kitchenModule.unlockCookingQueue();
+    while (activeChefs < kMaxChefs) {
+        const auto nextDish = kitchenModule.takeNextDish(cookingOrders);
+        if (!nextDish)
             return;
-        }
-        const PendingDish nextDish = pending.takeAt(selected);
-        while (!pending.isEmpty())
-            waitingDishes.enqueue(pending.takeFirst());
-        kitchenModule.unlockCookingQueue();
         const int stoveNumber = kitchenModule.tryAcquireStove();
         if (stoveNumber == 0) {
-            kitchenModule.lockCookingQueue();
-            waitingDishes.enqueue(nextDish);
-            kitchenModule.unlockCookingQueue();
+            kitchenModule.enqueueDish(*nextDish);
             return;
         }
 
-        const int orderNumber = nextDish.order;
-        const QString dishName = nextDish.name;
-        const int dishCookSeconds = nextDish.seconds;
+        const int orderNumber = nextDish->order;
+        const QString dishName = nextDish->name;
+        const int dishCookSeconds = nextDish->seconds;
         cookingOrders.insert(orderNumber);
         ++activeChefs;
         if (!startedOrders.contains(orderNumber)) {
@@ -609,7 +577,10 @@ void RestaurantController::scheduleChefs()
                 dish.name == dishName) {
                 dish.status = "Starting chef";
                 dish.stoveNumber = stoveNumber;
-                dish.schedulingPolicy = schedulingAlgorithm;
+                dish.schedulingPolicy =
+                    kitchenModule.scheduling() ==
+                            restaurant::modules::KitchenModule::DishScheduling::Priority
+                        ? "Priority" : "SJF";
             }
         }
         publishKitchen();
@@ -907,7 +878,6 @@ void RestaurantController::handleKitchenOrder(
         fcfsActualWaitingMs.append(*waitingMs);
     publishOrders();
 
-    kitchenModule.lockCookingQueue();
     for (const OrderedDish &orderedDish : dishes) {
         DishRecord record {order, orderedDish.name, "Queued", 0, 0};
         record.queuedAtMs = clock.elapsed();
@@ -917,9 +887,8 @@ void RestaurantController::handleKitchenOrder(
             restaurant::domain::findMenuItem(orderedDish.name);
         record.priority = menuItem ? menuItem->priority : 1;
         kitchenDishes.append(record);
-        waitingDishes.enqueue({order, orderedDish.name, actualSeconds, record.priority});
+        kitchenModule.enqueueDish({order, orderedDish.name, actualSeconds, record.priority});
     }
-    kitchenModule.unlockCookingQueue();
     publishKitchen();
     scheduleChefs();
     emit statusMessage(QString("Order #%1 reached the kitchen over FIFO 1 (%2 dishes).")

@@ -8,8 +8,10 @@
 
 #include <functional>
 #include <QQueue>
+#include <QSet>
 #include <atomic>
 #include <memory>
+#include <optional>
 
 class QObject;
 
@@ -18,6 +20,7 @@ namespace restaurant::modules {
 class KitchenModule {
 public:
     enum class DishScheduling { SJF, Priority };
+    struct PendingDish { int order; QString name; int seconds; int priority; };
 
     KitchenModule();
     ~KitchenModule();
@@ -28,8 +31,8 @@ public:
     int tryAcquireStove();
     void releaseStove(int stoveNumber);
     int chefThreadCount() const;
-    void lockCookingQueue();
-    void unlockCookingQueue();
+    void enqueueDish(PendingDish dish);
+    std::optional<PendingDish> takeNextDish(const QSet<int> &ordersAlreadyCooking);
     void enqueueChefTask(std::function<void()> task);
     void enqueueCookingTask(int durationMs, std::shared_ptr<std::atomic_bool> cancelled,
                             std::function<void()> started, std::function<void(int)> progress,
@@ -49,7 +52,8 @@ private:
     sem_t availableStoves {};
     pthread_mutex_t stoveMutex {};
     bool stoveBusy[3] {};
-    pthread_mutex_t cookingQueueMutex {};
+    QQueue<PendingDish> waitingDishes;
+    pthread_mutex_t waitingDishesMutex {};
     pthread_mutex_t chefTasksMutex {};
     pthread_mutex_t pauseMutex {};
     pthread_cond_t pauseChanged {};

@@ -9,7 +9,7 @@ KitchenModule::KitchenModule()
 {
     sem_init(&availableStoves, 0, 3);
     pthread_mutex_init(&stoveMutex, nullptr);
-    pthread_mutex_init(&cookingQueueMutex, nullptr);
+    pthread_mutex_init(&waitingDishesMutex, nullptr);
     pthread_mutex_init(&chefTasksMutex, nullptr);
     pthread_mutex_init(&pauseMutex, nullptr);
     pthread_cond_init(&pauseChanged, nullptr);
@@ -43,7 +43,7 @@ KitchenModule::~KitchenModule()
         pthread_join(chefThreads[i], nullptr);
     sem_destroy(&chefTasksAvailable);
     pthread_mutex_destroy(&chefTasksMutex);
-    pthread_mutex_destroy(&cookingQueueMutex);
+    pthread_mutex_destroy(&waitingDishesMutex);
     pthread_mutex_destroy(&stoveMutex);
     pthread_cond_destroy(&pauseChanged);
     pthread_mutex_destroy(&pauseMutex);
@@ -97,16 +97,6 @@ void KitchenModule::releaseStove(int stoveNumber)
 int KitchenModule::chefThreadCount() const
 {
     return chefThreadsStarted;
-}
-
-void KitchenModule::lockCookingQueue()
-{
-    pthread_mutex_lock(&cookingQueueMutex);
-}
-
-void KitchenModule::unlockCookingQueue()
-{
-    pthread_mutex_unlock(&cookingQueueMutex);
 }
 
 void KitchenModule::enqueueChefTask(std::function<void()> task)

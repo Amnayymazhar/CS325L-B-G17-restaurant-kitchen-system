@@ -35,6 +35,7 @@ add_executable(restaurant_system
     src/modules/Module2-249575/KitchenModule.cpp
     src/modules/Module2-249575/KitchenCooking.cpp
     src/modules/Module2-249575/KitchenIpc.cpp
+    src/modules/Module2-249575/KitchenScheduling.cpp
     src/modules/Module3-249578/BillingDeliveryModule.h
     src/modules/Module3-249578/BillingDeliveryModule.cpp
     src/modules/Module1-249588/ui/OrdersPanel.h
@@ -75,6 +76,7 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenModule.cpp
         src/modules/Module2-249575/KitchenCooking.cpp
         src/modules/Module2-249575/KitchenIpc.cpp
+        src/modules/Module2-249575/KitchenScheduling.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
@@ -102,6 +104,7 @@ if(BUILD_TESTING)
         src/modules/Module2-249575/KitchenModule.cpp
         src/modules/Module2-249575/KitchenCooking.cpp
         src/modules/Module2-249575/KitchenIpc.cpp
+        src/modules/Module2-249575/KitchenScheduling.cpp
         src/modules/Module3-249578/BillingDeliveryModule.h
         src/modules/Module3-249578/BillingDeliveryModule.cpp
     )
@@ -120,6 +123,22 @@ if(BUILD_TESTING)
     target_link_libraries(restaurant_fifo_reliability PRIVATE Qt5::Widgets Threads::Threads)
     add_test(NAME restaurant_fifo_reliability COMMAND restaurant_fifo_reliability)
     set_tests_properties(restaurant_fifo_reliability PROPERTIES TIMEOUT 30)
+
+    add_executable(restaurant_kitchen_scheduler
+        tests/kitchen_scheduler.cpp
+        src/domain/Records.h
+        src/modules/Module2-249575/KitchenModule.h
+        src/modules/Module2-249575/KitchenModule.cpp
+        src/modules/Module2-249575/KitchenCooking.cpp
+        src/modules/Module2-249575/KitchenIpc.cpp
+        src/modules/Module2-249575/KitchenScheduling.cpp
+    )
+    set_target_properties(restaurant_kitchen_scheduler PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+    target_link_libraries(restaurant_kitchen_scheduler PRIVATE Qt5::Widgets Threads::Threads)
+    add_test(NAME restaurant_kitchen_scheduler COMMAND restaurant_kitchen_scheduler)
+    set_tests_properties(restaurant_kitchen_scheduler PROPERTIES TIMEOUT 10)
 endif()
 
 install(TARGETS restaurant_system restaurant_worker RUNTIME DESTINATION bin)
